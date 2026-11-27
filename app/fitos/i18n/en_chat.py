@@ -304,4 +304,12 @@ EN: dict[str, str] = {
     "no escribo planes de días que ya pasaron": "I don't write plans for days already gone",
     "y dejar el {src} de descanso": "and make {src} a rest day",
     "{id} no está en el plan de hoy": "{id} isn't in today's plan",
+    "Esa propuesta expiró: pídemela otra vez.": "That proposal expired: ask me again.",
+    "Hecho ✅: {summary}": "Done ✅: {summary}",
+    "Listo, no cambio nada.": "OK, I won't change anything.",
+    "No pude aplicarlo ({error}); no cambié nada.": "I couldn't apply it ({error}); nothing was changed.",
+    "No, déjalo": "No, leave it",
+    "PENDIENTE de confirmación: {summary}. Pregúntale si lo hago (sí/no) y no digas que ya está hecho.": "PENDING confirmation: {summary}. Ask whether to do it (yes/no) and don't say it's done.",
+    "Propuesta pendiente ({channel}), espera sí/no: {items}.": "Pending proposal ({channel}), waiting for yes/no: {items}.",
+    "Sí, hazlo": "Yes, do it",
 }

@@ -731,8 +731,51 @@ def coach_page(request: Request, t: int | None = None, off: int = 0, db: Session
     if thread:
         msgs = [m for m in db.scalars(select(ChatMessage).where(ChatMessage.thread_id == thread.id)
                                        .order_by(ChatMessage.seq)) if m.visible_text and m.role in ("user", "assistant")]
+    from ..coach import pending
+
+    proposal = pending.get(db, "web")
+    if proposal and thread and proposal.get("thread_id") not in (None, thread.id):
+        proposal = None
     return render(request, "coach.html", "coach", threads=threads, thread=thread, msgs=msgs, llm_ok=available(),
-                  off=off)
+                  off=off, proposal=proposal)
+
+
+def _coach_answer(thread_id: int | None, said: str, normalized: str) -> bool:
+    """A yes/no typed or clicked in the web chat for the pending proposal: apply or drop it, and note both lines
+    in the conversation. False when it isn't an answer to one."""
+    from ..coach import agent, pending
+    from ..core.db import session_scope
+
+    answered = pending.answer("web", normalized)
+    if not answered:
+        return False
+    if thread_id:
+        with session_scope() as db:
+            t = db.get(ChatThread, thread_id)
+            if t:
+                agent._append(db, t, "user", [{"type": "text", "text": said}], visible=said)
+                agent._append(db, t, "assistant", [{"type": "text", "text": answered[1]}], visible=answered[1])
+    return True
+
+
+@router.post("/coach/confirmar")
+def coach_confirm(thread_id_raw: str = Form("", alias="thread_id")):
+    try:
+        tid = form_int(thread_id_raw)
+    except ValueError:
+        tid = None
+    _coach_answer(tid, _("Sí, hazlo"), "si")
+    return RedirectResponse(f"/coach?t={tid}" if tid else "/coach", status_code=303)
+
+
+@router.post("/coach/cancelar")
+def coach_cancel(thread_id_raw: str = Form("", alias="thread_id")):
+    try:
+        tid = form_int(thread_id_raw)
+    except ValueError:
+        tid = None
+    _coach_answer(tid, _("No, déjalo"), "no")
+    return RedirectResponse(f"/coach?t={tid}" if tid else "/coach", status_code=303)
 
 
 @router.post("/coach", response_class=HTMLResponse)
@@ -753,5 +796,9 @@ async def coach_send(request: Request, text: str = Form(...), thread_id_raw: str
             db.add(t)
             db.flush()
             thread_id = t.id
+    from ..wa.router import norm
+
+    if _coach_answer(thread_id, text, norm(text)):
+        return RedirectResponse(f"/coach?t={thread_id}", status_code=303)
     reply = await coach_reply(text, channel="web", thread_id=thread_id)
     return RedirectResponse(f"/coach?t={thread_id}" + ("&off=1" if reply is None else ""), status_code=303)

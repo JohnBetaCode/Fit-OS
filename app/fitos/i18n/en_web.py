@@ -952,4 +952,6 @@ EN: dict[str, str] = {
     "Rango": "Range",
     "Animación": "Animation",
     "Cerrar": "Close",
+    "Cancelar": "Cancel",
+    "Esperando tu confirmación": "Waiting for your confirmation",
 }

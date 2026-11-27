@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from typing import Any
 
 from pydantic import BaseModel
@@ -88,7 +89,38 @@ def _ficha(db) -> str:
                        cur=cur_txt, n=len(ws.sets)))
     else:
         lines.append(_("No hay sesión activa."))
+    from . import pending
+
+    for ch in ("wa", "web"):
+        p = pending.get(db, ch)
+        if p:
+            lines.append(_("Propuesta pendiente ({channel}), espera sí/no: {items}.", channel=ch,
+                           items="; ".join(c["summary"] for c in p["calls"])))
     return _("Contexto actual (lo agrega el sistema, no el usuario):") + "\n" + "\n".join(lines)
+
+
+def _propose(name: str, args: dict, channel: str, thread_id: int, turn_id: str) -> tuple[str, bool]:
+    """A change asked in a chat: validate it with a dry run that is always rolled back, then keep it as the
+    pending proposal. The person's yes runs it (coach/pending.py)."""
+    from ..core.db import session_factory
+    from . import pending
+
+    s = session_factory()()
+    try:
+        summary = tools.summarize(s, name, args or {})
+        tools.run(s, name, args or {}, actor="llm")
+    except ToolError as e:
+        return f"Error: {e}", True
+    except Exception as e:  # noqa: BLE001
+        log.exception("dry run of %s failed", name)
+        return _("Error interno en {name}: {error}", name=name, error=type(e).__name__), True
+    finally:
+        s.rollback()
+        s.close()
+    with session_scope() as db:
+        pending.add(db, channel, thread_id, turn_id, name, args or {}, summary)
+    return _("PENDIENTE de confirmación: {summary}. Pregúntale si lo hago (sí/no) y no digas que ya está hecho.",
+             summary=summary), False
 
 
 def _run_tool(name: str, args: dict) -> tuple[str, bool]:
@@ -117,6 +149,7 @@ async def coach_reply(text: str, channel: str = "wa", thread_id: int | None = No
         messages = _history(db, thread)
 
     final_text = ""
+    turn_id = uuid.uuid4().hex
     for i in range(MAX_ITER + 1):
         kw: dict[str, Any] = dict(model=s.llm_coach_model, system=_system_blocks(), tools=TOOLS, messages=messages,
                                   max_tokens=4000, effort="low")
@@ -142,7 +175,10 @@ async def coach_reply(text: str, channel: str = "wa", thread_id: int | None = No
             break
         results = []
         for u in uses:
-            out, is_err = _run_tool(u["name"], u.get("input") or {})
+            if tools.KINDS.get(u["name"]) == "change" and channel in ("wa", "web"):
+                out, is_err = _propose(u["name"], u.get("input") or {}, channel, tid, turn_id)
+            else:
+                out, is_err = _run_tool(u["name"], u.get("input") or {})
             r = {"type": "tool_result", "tool_use_id": u["id"], "content": out}
             if is_err:
                 r["is_error"] = True

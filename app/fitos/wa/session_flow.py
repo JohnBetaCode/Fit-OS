@@ -287,6 +287,14 @@ def _target(item: PlannedItem) -> Target:
 
 async def handle_text(msg_id: int, text: str) -> str:
     n = norm(text)
+    from ..coach import pending  # noqa: PLC0415
+
+    answered = pending.answer("wa", n)  # a yes/no to a change the coach proposed comes first
+    if answered:
+        outcome, reply = answered
+        with session_scope() as db:
+            enqueue_text(db, reply, handler=outcome)
+        return outcome
     coach_needed = False
     with session_scope() as db:
         body.ensure_defaults(db)

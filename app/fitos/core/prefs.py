@@ -28,7 +28,8 @@ DEFAULTS: dict[str, Any] = {
     "weekly_sets_target_min": 10,
     "weekly_sets_target_max": 20,
     "language": None,  # es | en; None = DEFAULT_LANGUAGE
-    "assist_last": None,  # last Train setup (place, focus, missing equipment…) and the day it applies to
+    "assist_last": None,
+    "coach_pending": None,  # a change the coach proposed in a chat, waiting for yes/no (coach/pending.py)  # last Train setup (place, focus, missing equipment…) and the day it applies to
 }
 
 
