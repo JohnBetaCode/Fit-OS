@@ -32,7 +32,7 @@ def test_run_calls_the_handler(db):
 
 
 # ── read tools ──────────────────────────────────────────────────────────────
-from datetime import date, timedelta  # noqa: E402
+from datetime import timedelta  # noqa: E402
 
 from factories import make_catalog  # noqa: E402
 
