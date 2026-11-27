@@ -12,6 +12,7 @@ Your own deployment (host, paths, group id, pending items) lives in the gitignor
 - `make dev` → http://localhost:8090 with fake WAHA and Claude; `/dev/wa` simulates the group. `make catalog`
   then `make demo` for a full synthetic dataset. Stop with `make down` when done.
 - `make revision m="..."` generates a migration (SQLite, batch mode).
+- `make mcp-config U=<name>` prints the `claude mcp add` command for the coach tools over SSH (`fitos mcp`).
 - Server: `make status` is safe. `make deploy` deploys **origin/main** (push first) and `make rollback`
   reverts: a person decides those.
 - `make waha-hook ACTION=add|remove CONFIRM=1` changes a WhatsApp session other apps may share (restarts it):

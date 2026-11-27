@@ -18,6 +18,20 @@ pipeline and router, and what Fit-OS "sends" through `FakeWaha` shows up as bubb
 `LLM_MODE=fake` uses `FakeLLM`, which answers with a canned text or a scripted list of responses (see
 `tests/test_coach_and_pages.py`). Tests never call the network.
 
+## MCP: the coach's tools for Claude Code
+
+`fitos mcp --user <name>` serves the same tools the WhatsApp and web coach use (`coach/tools.py`) over MCP
+(stdio). Claude Code starts it over SSH, so nothing new is exposed and SSH access is the authorization (server
+admins only; `--user` is mandatory, `FITOS_USER` is ignored for it):
+
+```bash
+make mcp-config U=<name>     # prints: claude mcp add fitos -- ssh <host> "cd <repo> && docker compose exec -T fitos fitos mcp --user <name>"
+```
+
+Read tools are marked read-only and change tools destructive, so Claude Code asks before every change. Writes are
+audited with actor `mcp`. Locally: `docker compose -f docker-compose.yml -f docker-compose.dev.yml exec -T fitos
+fitos mcp --user <name>`.
+
 ## Migrations
 
 Models are in `app/fitos/core/models.py`. After changing them:

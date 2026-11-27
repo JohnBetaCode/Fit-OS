@@ -116,6 +116,10 @@ context-remote: _remote ## What a coach needs to plan a day, as JSON: make conte
 catalog-search-remote: _remote ## Exercise ids: make catalog-search-remote U=me Q="remo" [MUSCLE=lats] [PLACE=gym]
 	@$(REMOTE_EXEC) fitos catalog search "$(Q)" $(if $(MUSCLE),--muscle $(MUSCLE)) $(if $(PLACE),--place $(PLACE)) $(if $(EQUIPMENT),--equipment $(EQUIPMENT))'
 
+mcp-config: _remote ## The command that registers this server's coach tools in Claude Code: make mcp-config U=me
+	@[ -n "$(U)" ] || { echo "usage: make mcp-config U=<name>"; exit 2; }
+	@echo "claude mcp add fitos -- ssh $(REMOTE_HOST) \"cd $(REMOTE_PATH) && docker compose exec -T fitos fitos mcp --user $(U)\""
+
 plan-remote: _remote ## Put a day's plan from a YAML (never in git): make plan-remote U=me FILE=/tmp/plan.yaml [DRY=1]
 	@[ -n "$(FILE)" ] || { echo "usage: make plan-remote U=<name> FILE=<plan.yaml> [DRY=1]"; exit 2; }
 	@ssh -n $(REMOTE_HOST) 'mkdir -p $(REMOTE_DATA)/import && chmod 700 $(REMOTE_DATA)'

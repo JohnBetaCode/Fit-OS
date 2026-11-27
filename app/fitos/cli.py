@@ -93,6 +93,14 @@ def _resolve_user(args) -> str:
                      "fitos: no accounts yet (fitos users add, or fitos users adopt-legacy)")
 
 
+def cmd_mcp(args) -> int:
+    from .core import tenancy
+    from .mcp_server import serve
+
+    serve(tenancy.require())
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="fitos")
     p.add_argument("--user", default="", help="whose data (default: FITOS_USER, or the only account)")
@@ -108,6 +116,9 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--match", default="")
     g.set_defaults(fn=cmd_wa_groups, scope="none")
     wa.add_parser("session").set_defaults(fn=cmd_wa_session, scope="none")
+    m = sub.add_parser("mcp", help="serve the coach tools over MCP (stdio) as --user, for Claude Code")
+    m.add_argument("--user", default=argparse.SUPPRESS, help="whose data (required; also accepted before `mcp`)")
+    m.set_defaults(fn=cmd_mcp, scope="explicit")
 
     from . import cli_domain, cli_users  # domain subcommands (catalog, labs, profile…) and accounts
 
@@ -119,6 +130,9 @@ def main(argv: list[str] | None = None) -> int:
         return args.fn(args)
     from .core import accounts, tenancy
 
+    if scope == "explicit" and not args.user.strip():
+        # never FITOS_USER or "the only account": an MCP client must say whose data it opens
+        raise SystemExit("fitos mcp: pass --user <name> (fitos users list)")
     if scope == "each" and not args.user:
         accounts.init()
         rc = 0
