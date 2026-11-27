@@ -278,4 +278,8 @@ EN: dict[str, str] = {
     "🔥 Calentamiento anotado: {sets} (no cuenta para récords ni volumen)":
         "🔥 Warm-up logged: {sets} (doesn't count for records or volume)",
     "⏱️ Descanso listo. Set {n}/{sets} de *{name}*: {reps}": "⏱️ Rest's over. Set {n}/{sets} of *{name}*: {reps}",
+    "el rango termina antes de empezar": "the range ends before it starts",
+    "fecha inválida en {field}: {value}": "invalid date in {field}: {value}",
+    "rango demasiado largo: máximo {n} días": "range too long: {n} days at most",
+    "rango desconocido: {r}": "unknown range: {r}",
 }

@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from contextvars import ContextVar
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import select
@@ -73,6 +73,28 @@ TOOLS: list[dict] = [
      "input_schema": _obj({})},
     {"name": "log_body_weight", "description": "Registra el peso corporal de hoy en kg.",
      "input_schema": _obj({"weight_kg": {"type": "number"}})},
+]
+DATE = {"type": "string", "description": "YYYY-MM-DD"}
+TOOLS += [
+    {"name": "get_context", "description": "Todo lo que un coach necesita para planificar un día, en un JSON: perfil, "
+     "equipo, programa y próximo día, recuperación por músculo, series duras de los últimos 7 días contra la meta, "
+     "ejercicios con su mejor serie, sesiones recientes serie por serie, planes de los próximos días, la sesión del "
+     "día y datos del wearable. Grande: úsalo para planificar o revisar, no para preguntas simples.",
+     "input_schema": _obj({"days": NUL_INT, "date": NUL_STR})},
+    {"name": "get_plans", "description": "Planes de un rango de fechas (máx. 120 días): estado, enfoque y cada "
+     "ítem con id, ejercicio, series, reps, kg, RIR y nota.", "input_schema": _obj({"from": DATE, "to": DATE})},
+    {"name": "get_wearable_days", "description": "Valores diarios del wearable (WHOOP) en un rango (máx. 400 días): "
+     "recuperación, VFC, pulso en reposo, sueño y sus fases, esfuerzo, calorías, zonas. `kinds` filtra.",
+     "input_schema": _obj({"from": DATE, "to": DATE,
+                           "kinds": {"type": ["array", "null"], "items": {"type": "string"}}})},
+    {"name": "get_activities", "description": "Actividades que registró el wearable en un rango: deporte, hora, "
+     "minutos, esfuerzo, pulso promedio y máximo, calorías, distancia y minutos por zona; más totales por deporte.",
+     "input_schema": _obj({"from": DATE, "to": DATE, "sport": NUL_STR})},
+    {"name": "get_rest_summary", "description": "Resumen de descanso del wearable: últimos 7 días contra los 60 "
+     "anteriores, anoche contra la noche anterior, días con señales de enfermedad y distribución de noches.",
+     "input_schema": _obj({"rango": {"type": "string", "enum": ["7d", "30d", "90d", "1a", "todo"]}})},
+    {"name": "get_composition", "description": "Recomposición de la báscula: grasa y masa magra en kg, su cambio y "
+     "el veredicto en el rango, más los últimos 10 pesajes con grasa.", "input_schema": _obj({"days": NUL_INT})},
 ]
 for t in TOOLS:
     t["strict"] = True
@@ -261,7 +283,98 @@ def log_body_weight(db: Session, a: dict) -> dict:
     return {"ok": True, "date": m.measured_on.isoformat(), "kg": m.value}
 
 
+def _day(value: Any, field: str) -> date:
+    try:
+        return date.fromisoformat(str(value))
+    except ValueError as e:
+        raise ToolError(_("fecha inválida en {field}: {value}", field=field, value=value)) from e
+
+
+def _range(a: dict, max_days: int) -> tuple[date, date]:
+    start, end = _day(a.get("from"), "from"), _day(a.get("to"), "to")
+    if end < start:
+        raise ToolError(_("el rango termina antes de empezar"))
+    if (end - start).days >= max_days:
+        raise ToolError(_("rango demasiado largo: máximo {n} días", n=max_days))
+    return start, end
+
+
+def get_context(db: Session, a: dict) -> dict:
+    from .context import build
+
+    on = _day(a["date"], "date") if a.get("date") else None
+    return build(db, days=min(int(a.get("days") or 42), 120), on=on)
+
+
+def get_plans(db: Session, a: dict) -> list[dict]:
+    from ..core.models import PlannedSession
+
+    start, end = _range(a, 120)
+    plans = db.scalars(select(PlannedSession).where(PlannedSession.date >= start, PlannedSession.date <= end,
+                                                    PlannedSession.status != "replaced")
+                       .order_by(PlannedSession.date, PlannedSession.id))
+    return [{"id": p.id, "date": p.date.isoformat(), "status": p.status, "focus": p.focus_label,
+             "items": [{"id": it.id, "exercise_id": it.exercise_id, "name": it.exercise.display_name,
+                        "sets": it.sets, "reps": [it.rep_min, it.rep_max], "kg": it.target_weight_kg,
+                        "rir": it.target_rir, "minutes": (it.slot or {}).get("duration_min"),
+                        "status": it.status, "note": it.target_note}
+                       for it in sorted(p.items, key=lambda i: i.order_idx)]} for p in plans]
+
+
+def get_wearable_days(db: Session, a: dict) -> dict:
+    from ..body import readiness
+
+    start, end = _range(a, 400)
+    src = readiness.source(db)
+    if src is None:
+        return {"source": None, "days": {}}
+    kinds = set(a.get("kinds") or [])
+    rows = readiness.rows_between(db, src, start, end)
+    return {"source": src, "days": {d.isoformat(): {k: v for k, v in vals.items() if not kinds or k in kinds}
+                                    for d, vals in sorted(rows.items())}}
+
+
+def get_activities(db: Session, a: dict) -> dict:
+    from ..body import activities, readiness
+    from ..core.timeutil import to_local
+
+    start, end = _range(a, 400)
+    src = readiness.source(db)
+    if src is None:
+        return {"totals": [], "items": []}
+    acts = [x for x in activities.listing(db, src, start, a.get("sport") or None) if x.local_date <= end]
+    return {"totals": activities.totals(acts),
+            "items": [{"id": x.id, "date": x.local_date.isoformat(), "start": to_local(x.started_at).strftime("%H:%M"),
+                       "sport": x.sport, "label": activities.sport_label(x.sport),
+                       "minutes": round(activities.minutes(x)), "strain": x.strain, "avg_hr": x.avg_hr,
+                       "max_hr": x.max_hr, "kcal": x.kcal,
+                       "km": round(x.distance_m / 1000, 2) if x.distance_m else None, "zones_min": x.zones_min}
+                      for x in acts[:300]]}
+
+
+def get_rest_summary(db: Session, a: dict) -> dict:
+    from ..body import rest
+
+    rango = a.get("rango") or "30d"
+    if rango not in rest.RANGES:
+        raise ToolError(_("rango desconocido: {r}", r=rango))
+    data = rest.build(db, local_today(), rango)
+    return {k: v for k, v in data.items() if k != "charts"}
+
+
+def get_composition(db: Session, a: dict) -> dict:
+    from ..body import composition as comp
+
+    days = a.get("days")
+    pts = comp.points(db, local_today() - timedelta(days=int(days)) if days else None)
+    return {**comp.summary(pts), "points": [{"date": p.on.isoformat(), "weight_kg": p.weight,
+                                             "fat_kg": round(p.fat_kg, 2), "lean_kg": round(p.lean_kg, 2)}
+                                            for p in pts[-10:]]}
+
+
 HANDLERS: dict[str, Callable[[Session, dict], Any]] = {
+    "get_context": get_context, "get_plans": get_plans, "get_wearable_days": get_wearable_days,
+    "get_activities": get_activities, "get_rest_summary": get_rest_summary, "get_composition": get_composition,
     "get_profile": get_profile, "get_today": get_today, "get_recent_sessions": get_recent_sessions,
     "get_exercise_history": get_exercise_history, "search_exercises": search_exercises,
     "find_alternatives": find_alternatives, "get_metrics": get_metrics, "get_labs": get_labs,
@@ -276,7 +389,8 @@ KINDS: dict[str, Kind] = {
     "get_profile": "read", "get_today": "read", "get_recent_sessions": "read", "get_exercise_history": "read",
     "search_exercises": "read", "find_alternatives": "read", "get_metrics": "read", "get_labs": "read",
     "get_body_metrics": "read", "log_set": "log", "delete_last_set": "log", "log_body_weight": "log",
-    "swap_exercise": "change",
+    "swap_exercise": "change", "get_context": "read", "get_plans": "read", "get_wearable_days": "read",
+    "get_activities": "read", "get_rest_summary": "read", "get_composition": "read",
 }
 
 

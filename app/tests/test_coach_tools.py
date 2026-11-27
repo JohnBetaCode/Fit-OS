@@ -29,3 +29,83 @@ def test_run_unknown_tool_raises(db):
 def test_run_calls_the_handler(db):
     out = tools.run(db, "get_profile", {})
     assert "profile" in out or "sex" in str(out)
+
+
+# ── read tools ──────────────────────────────────────────────────────────────
+from datetime import date, timedelta  # noqa: E402
+
+from factories import make_catalog  # noqa: E402
+
+from fitos.core import prefs  # noqa: E402
+from fitos.core.models import Activity, BodyMetric  # noqa: E402
+from fitos.core.settings import get_settings  # noqa: E402
+from fitos.core.timeutil import local_today  # noqa: E402
+from fitos.integrations import common, whoop  # noqa: E402
+from fitos.training.service import put_custom_plan  # noqa: E402
+
+
+@pytest.fixture
+def vault(monkeypatch, tmp_path):
+    s = get_settings()
+    monkeypatch.setattr(s, "data_dir", tmp_path)
+    monkeypatch.setattr(s, "secrets_key", "k" * 40)
+
+
+def _whoop_on(db, today):
+    common.vault_write(whoop.VAULT, {"access_token": "a", "refresh_token": "r", "expires_at": 0})
+    prefs.set_(db, whoop.STATUS_PREF, {"latest": today.isoformat(), "last_error": None})
+
+
+def test_reads_without_a_wearable_are_empty(db, vault):
+    t = local_today().isoformat()
+    f = (local_today() - timedelta(days=20)).isoformat()
+    assert tools.run(db, "get_wearable_days", {"from": f, "to": t, "kinds": None}) == {"source": None, "days": {}}
+    acts = tools.run(db, "get_activities", {"from": f, "to": t, "sport": None})
+    assert acts == {"totals": [], "items": []}
+    assert tools.run(db, "get_rest_summary", {"rango": "30d"}) == {"active": False}
+
+
+def test_wearable_days_and_activities_with_whoop(db, vault):
+    today = local_today()
+    for i in range(3):
+        db.add(BodyMetric(kind="recovery_pct", value=60 + i, measured_on=today - timedelta(days=i), source="whoop"))
+        db.add(BodyMetric(kind="hrv_ms", value=80 + i, measured_on=today - timedelta(days=i), source="whoop"))
+    start = whoop._utc("2026-11-25T12:00:00Z")
+    db.add(Activity(source="whoop", ext_id="w1", sport="powerlifting", started_at=start,
+                    ended_at=start + timedelta(minutes=60), local_date=today, strain=14.0, kcal=500.0))
+    _whoop_on(db, today)
+    db.flush()
+    out = tools.run(db, "get_wearable_days", {"from": (today - timedelta(days=2)).isoformat(),
+                                              "to": today.isoformat(), "kinds": ["recovery_pct"]})
+    assert out["source"] == "whoop" and out["days"][today.isoformat()] == {"recovery_pct": 60.0}
+    assert len(out["days"]) == 3
+    acts = tools.run(db, "get_activities", {"from": today.isoformat(), "to": today.isoformat(), "sport": None})
+    assert acts["items"][0]["sport"] == "powerlifting" and acts["totals"][0]["n"] == 1
+    rest = tools.run(db, "get_rest_summary", {"rango": "7d"})
+    assert rest["active"] is True and "charts" not in rest
+
+
+def test_wearable_days_range_is_capped_and_dates_checked(db, vault):
+    for name, args in (("get_wearable_days", {"from": "2024-01-01", "to": "2026-11-26", "kinds": None}),
+                       ("get_wearable_days", {"from": "2026-11-26", "to": "2026-11-01", "kinds": None}),
+                       ("get_plans", {"from": "ayer", "to": "2026-11-26"})):
+        assert name in tools.HANDLERS
+        with pytest.raises(tools.ToolError):
+            tools.run(db, name, args)
+
+
+def test_get_plans_lists_items(db):
+    make_catalog(db)
+    d = local_today() + timedelta(days=1)
+    put_custom_plan(db, d, "Espalda", [{"exercise": "db_row", "sets": 4, "reps": [8, 12], "weight_kg": 30}])
+    put_custom_plan(db, d + timedelta(days=1), "Pierna", [{"exercise": "goblet_squat", "sets": 3}])
+    out = tools.run(db, "get_plans", {"from": d.isoformat(), "to": (d + timedelta(days=1)).isoformat()})
+    assert [p["date"] for p in out] == [d.isoformat(), (d + timedelta(days=1)).isoformat()]
+    assert out[0]["items"][0]["sets"] == 4 and out[0]["items"][0]["exercise_id"] == "db_row"
+
+
+def test_get_context_and_composition(db):
+    ctx = tools.run(db, "get_context", {"days": 14, "date": None})
+    assert "profile" in ctx and "week" in ctx
+    comp = tools.run(db, "get_composition", {"days": 90})
+    assert "verdict" in comp and "points" in comp
