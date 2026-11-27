@@ -554,7 +554,7 @@ def _step_rotation_back(db: Session, plan: PlannedSession) -> None:
 
 
 def put_custom_plan(db: Session, on: date, focus: str, items: list[dict], *, equipment_profile_id: int | None = None,
-                    rationale: str | None = None) -> PlannedSession:
+                    rationale: str | None = None, actor: str = "user") -> PlannedSession:
     """Plan for `on` with exactly these exercises, replacing a not-started plan of that day. Each item:
     `{exercise: id, sets: 3, reps: [8, 10] | 10, rir: 2, weight_kg?: 60, minutes?: [20, 25] | 20, note?: "..."}`.
     `minutes` makes it a timed item (cardio). Without `weight_kg` the load comes from the usual progression on
@@ -601,9 +601,19 @@ def put_custom_plan(db: Session, on: date, focus: str, items: list[dict], *, equ
         old.status = "replaced"
     db.add(plan)
     db.flush()
-    db.add(AuditLog(actor="user", tool="put_custom_plan", entity="planned_session", entity_id=str(plan.id),
+    _clear_rest_mark(db, on, actor)
+    db.add(AuditLog(actor=actor, tool="put_custom_plan", entity="planned_session", entity_id=str(plan.id),
                     after={"date": on.isoformat(), "focus": focus, "items": items}))
     return plan
+
+
+def _clear_rest_mark(db: Session, on: date, actor: str) -> None:
+    """A plan written or moved onto a day marked as rest makes it a training day again."""
+    from ..body import days  # noqa: PLC0415
+
+    row = days.between(db, on, on).get(on)
+    if row is not None and row.kind == "rest":
+        days.clear(db, on, actor=actor)
 
 
 NOT_STARTED = ("proposed", "accepted")
@@ -639,6 +649,7 @@ def move_plan(db: Session, src: date, dst: date, *, actor: str = "user") -> Plan
     plan.status = "skipped"
     db.add(new)
     db.flush()
+    _clear_rest_mark(db, dst, actor)
     db.add(AuditLog(actor=actor, tool="move_plan", entity="planned_session", entity_id=str(new.id),
                     after={"from": src.isoformat(), "to": dst.isoformat(), "source_plan": plan.id}))
     return new
@@ -660,5 +671,5 @@ def rest_day(db: Session, on: date, *, actor: str = "user") -> str:
         return "skipped"
     from ..body import days  # noqa: PLC0415
 
-    days.mark(db, on, "rest", source=actor)
+    days.mark(db, on, "rest", source=actor, actor=actor)
     return "marked"

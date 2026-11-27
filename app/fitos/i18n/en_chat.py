@@ -294,7 +294,6 @@ EN: dict[str, str] = {
     "Bajar {name} en el orden de hoy": "Move {name} down in today's order",
     "Cambiar {old} por {new}": "Swap {old} for {new}",
     "Dejar el {day} de descanso": "Make {day} a rest day",
-    "Mover el plan del {src} al {dst}": "Move the plan from {src} to {dst}",
     "Plan del {day}: {focus}, {n} ejercicios": "Plan for {day}: {focus}, {n} exercises",
     "Quitar {name} del plan de hoy": "Remove {name} from today's plan",
     "Subir {name} en el orden de hoy": "Move {name} up in today's order",
@@ -310,6 +309,7 @@ EN: dict[str, str] = {
     "No pude aplicarlo ({error}); no cambié nada.": "I couldn't apply it ({error}); nothing was changed.",
     "No, déjalo": "No, leave it",
     "PENDIENTE de confirmación: {summary}. Pregúntale si lo hago (sí/no) y no digas que ya está hecho.": "PENDING confirmation: {summary}. Ask whether to do it (yes/no) and don't say it's done.",
-    "Propuesta pendiente ({channel}), espera sí/no: {items}.": "Pending proposal ({channel}), waiting for yes/no: {items}.",
     "Sí, hazlo": "Yes, do it",
+    "Mover «{focus}» del {src} al {dst}": "Move “{focus}” from {src} to {dst}",
+    "Propuesta pendiente, espera sí/no: {items}.": "Pending proposal, waiting for yes/no: {items}.",
 }

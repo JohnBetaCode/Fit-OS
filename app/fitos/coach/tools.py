@@ -441,7 +441,8 @@ def log_cardio(db: Session, a: dict) -> dict:
     minutes = float(a.get("minutes") or 0)
     if not 1 <= minutes <= 300:
         raise ToolError(_("minutos fuera de rango: {n}", n=minutes))
-    _service(lambda: assist.log_cardio(db, ws, item, minutes, dict(a.get("details") or {})))
+    _service(lambda: assist.log_cardio(db, ws, item, minutes, dict(a.get("details") or {}), actor=ACTOR.get(),
+                                       raw_text="(coach)"))
     return {"ok": True, "exercise": item.exercise.display_name, "minutes": minutes}
 
 
@@ -462,7 +463,7 @@ def put_day_plan(db: Session, a: dict) -> dict:
         raise ToolError(_("no escribo planes de días que ya pasaron"))
     summary = summarize(db, "put_day_plan", a)
     plan = _service(lambda: tr.put_custom_plan(db, d, (a.get("focus") or "Plan")[:80], _plan_items(a.get("items")),
-                                                rationale=a.get("rationale")))
+                                                rationale=a.get("rationale"), actor=ACTOR.get()))
     return {"ok": True, "plan_id": plan.id, "summary": summary}
 
 
@@ -536,7 +537,12 @@ def summarize(db: Session, name: str, a: dict) -> str:
         return ex.display_name if ex else str(a.get(key))
 
     if name == "move_plan":
-        text = _("Mover el plan del {src} al {dst}", src=day("from"), dst=day("to"))
+        try:
+            moving = tr.plan_for(db, date.fromisoformat(str(a.get("from"))))
+        except ValueError:
+            moving = None
+        what = _(moving.focus_label) if moving is not None else "—"
+        text = _("Mover «{focus}» del {src} al {dst}", focus=what, src=day("from"), dst=day("to"))
         try:
             target = tr.plan_for(db, date.fromisoformat(str(a.get("to"))))
         except ValueError:
@@ -605,6 +611,12 @@ def run(db: Session, name: str, args: dict, *, actor: str = "llm") -> Any:
         raise ToolError(_("tool desconocida: {name}", name=name))
     token = ACTOR.set(actor)
     try:
-        return fn(db, args or {})
+        out = fn(db, args or {})
     finally:
         ACTOR.reset(token)
+    if KINDS.get(name) in ("change", "log"):  # every write through a tool is attributed (llm or mcp)
+        from ..core.models import AuditLog
+
+        db.add(AuditLog(actor=actor, tool=f"tool:{name}", entity="coach_tool", entity_id=name[:32],
+                        after=json.loads(json.dumps(args or {}, default=str))))
+    return out

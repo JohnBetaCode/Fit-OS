@@ -740,16 +740,18 @@ def coach_page(request: Request, t: int | None = None, off: int = 0, db: Session
                   off=off, proposal=proposal)
 
 
-def _coach_answer(thread_id: int | None, said: str, normalized: str) -> bool:
+def _coach_answer(thread_id: int | None, said: str, decision: str | None = None) -> bool:
     """A yes/no typed or clicked in the web chat for the pending proposal: apply or drop it, and note both lines
     in the conversation. False when it isn't an answer to one."""
     from ..coach import agent, pending
     from ..core.db import session_scope
 
-    answered = pending.answer("web", normalized)
+    answered = pending.answer("web", said, decision)
     if not answered:
+        if pending.classify(said) is None:
+            pending.moved_on("web")
         return False
-    if thread_id:
+    if thread_id and answered[1]:
         with session_scope() as db:
             t = db.get(ChatThread, thread_id)
             if t:
@@ -764,7 +766,7 @@ def coach_confirm(thread_id_raw: str = Form("", alias="thread_id")):
         tid = form_int(thread_id_raw)
     except ValueError:
         tid = None
-    _coach_answer(tid, _("Sí, hazlo"), "si")
+    _coach_answer(tid, _("Sí, hazlo"), "yes")
     return RedirectResponse(f"/coach?t={tid}" if tid else "/coach", status_code=303)
 
 
@@ -796,9 +798,7 @@ async def coach_send(request: Request, text: str = Form(...), thread_id_raw: str
             db.add(t)
             db.flush()
             thread_id = t.id
-    from ..wa.router import norm
-
-    if _coach_answer(thread_id, text, norm(text)):
+    if _coach_answer(thread_id, text):
         return RedirectResponse(f"/coach?t={thread_id}", status_code=303)
     reply = await coach_reply(text, channel="web", thread_id=thread_id)
     return RedirectResponse(f"/coach?t={thread_id}" + ("&off=1" if reply is None else ""), status_code=303)

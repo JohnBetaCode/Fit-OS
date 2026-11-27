@@ -21,7 +21,8 @@ def label(kind: str) -> str:
     return _(KIND_ES[kind]) if kind in KIND_ES else kind
 
 
-def mark(db: Session, on: date, kind: str, note: str | None = None, source: str = "wa") -> DayLog:
+def mark(db: Session, on: date, kind: str, note: str | None = None, source: str = "wa",
+         actor: str = "user") -> DayLog:
     from ..training import service as tr
 
     if kind not in KINDS:
@@ -32,17 +33,17 @@ def mark(db: Session, on: date, kind: str, note: str | None = None, source: str 
         db.add(row)
     row.kind, row.note = kind, (note or "").strip()[:500] or row.note
     tr.skip_today(db, on)  # a not-started plan of that day becomes a rest day (the rotation doesn't move)
-    db.add(AuditLog(actor="user", tool="mark_day", entity="day_log", entity_id=on.isoformat(),
+    db.add(AuditLog(actor=actor, tool="mark_day", entity="day_log", entity_id=on.isoformat(),
                     after={"kind": kind, "note": row.note}))
     db.flush()
     return row
 
 
-def clear(db: Session, on: date) -> bool:
+def clear(db: Session, on: date, actor: str = "user") -> bool:
     row = db.scalar(select(DayLog).where(DayLog.day == on))
     if row is None:
         return False
-    db.add(AuditLog(actor="user", tool="clear_day", entity="day_log", entity_id=on.isoformat(),
+    db.add(AuditLog(actor=actor, tool="clear_day", entity="day_log", entity_id=on.isoformat(),
                     before={"kind": row.kind, "note": row.note}))
     db.delete(row)
     return True

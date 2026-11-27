@@ -68,7 +68,7 @@ def _history(db, thread: ChatThread) -> list[dict]:
     return [{"role": m.role, "content": m.content} for m in rows]
 
 
-def _ficha(db) -> str:
+def _ficha(db, channel: str = "wa") -> str:
     """Contexto del momento (va como mensaje system tras el mensaje del usuario)."""
     p = body.get_profile(db)
     w = body.latest_metric(db)
@@ -90,11 +90,9 @@ def _ficha(db) -> str:
         lines.append(_("No hay sesión activa."))
     from . import pending
 
-    for ch in ("wa", "web"):
-        p = pending.get(db, ch)
-        if p:
-            lines.append(_("Propuesta pendiente ({channel}), espera sí/no: {items}.", channel=ch,
-                           items="; ".join(c["summary"] for c in p["calls"])))
+    p = pending.get(db, channel)  # only this chat's: a yes typed here can only answer a proposal made here
+    if p:
+        lines.append(_("Propuesta pendiente, espera sí/no: {items}.", items="; ".join(c["summary"] for c in p["calls"])))
     return _("Contexto actual (lo agrega el sistema, no el usuario):") + "\n" + "\n".join(lines)
 
 
@@ -104,8 +102,13 @@ def _propose(name: str, args: dict, channel: str, thread_id: int, turn_id: str) 
     from ..core.db import session_factory
     from . import pending
 
+    with session_scope() as db:
+        earlier = pending.turn_calls(db, turn_id)
     s = session_factory()()
     try:
+        for call in earlier:  # the turn's earlier changes first: this one is checked and described on top of them
+            tools.run(s, call["name"], call["args"], actor="llm")
+        s.flush()
         summary = tools.summarize(s, name, args or {})
         tools.run(s, name, args or {}, actor="llm")
     except ToolError as e:
@@ -143,7 +146,7 @@ async def coach_reply(text: str, channel: str = "wa", thread_id: int | None = No
         thread = _thread_for(db, channel, thread_id)
         tid = thread.id
         _append(db, thread, "user", [{"type": "text", "text": text}], visible=text)
-        _append(db, thread, "system", _ficha(db))
+        _append(db, thread, "system", _ficha(db, channel))
         messages = _history(db, thread)
 
     final_text = ""

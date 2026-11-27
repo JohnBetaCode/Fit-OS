@@ -380,13 +380,14 @@ def focus_on(db: Session, ws: WorkoutSession, item: PlannedItem) -> None:
 CARDIO_FIELDS = ("level", "speed_kmh", "incline_pct", "steps", "distance_km")
 
 
-def log_cardio(db: Session, ws: WorkoutSession, item: PlannedItem, minutes: float, extra: dict) -> None:
+def log_cardio(db: Session, ws: WorkoutSession, item: PlannedItem, minutes: float, extra: dict,
+               actor: str = "user", raw_text: str = "web") -> None:
     """A timed item (cardio): duration plus machine details (level, speed, incline, steps, distance)."""
     from ..wa.parser import SetEntry  # noqa: PLC0415
 
     focus_on(db, ws, item)
     [st] = tr.log_sets(db, ws, item, [SetEntry(reps=None, weight_kg=None, duration_s=int(minutes * 60))],
-                       raw_text="web")
+                       raw_text=raw_text, actor=actor)
     clean = {k: v for k, v in extra.items() if k in CARDIO_FIELDS and v is not None}
     st.extra = clean or None
 

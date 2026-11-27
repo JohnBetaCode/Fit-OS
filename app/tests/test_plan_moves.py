@@ -68,3 +68,15 @@ async def test_morning_message_skips_a_rest_day(world, fake_wa, monkeypatch):  #
     with session_scope() as db:
         tr.rest_day(db, now.date())
     assert "Descanso" in await sf.send_morning_plan()
+
+
+def test_a_plan_on_a_rest_day_clears_the_rest_mark(world):  # noqa: F811
+    d = local_today() + timedelta(days=2)
+    with session_scope() as db:
+        tr.rest_day(db, d)
+        tr.put_custom_plan(db, local_today() + timedelta(days=1), "Espalda", ITEMS)
+        tr.move_plan(db, local_today() + timedelta(days=1), d)
+        assert d not in days.between(db, d, d)
+        tr.rest_day(db, d + timedelta(days=1))
+        tr.put_custom_plan(db, d + timedelta(days=1), "Pierna", ITEMS)
+        assert d + timedelta(days=1) not in days.between(db, d + timedelta(days=1), d + timedelta(days=1))
