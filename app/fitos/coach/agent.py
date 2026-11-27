@@ -20,8 +20,9 @@ from ..core.timeutil import fmt_date, local_today
 from ..i18n import _, lang
 from ..training import service as tr
 from . import llm as llm_mod
+from . import tools
 from .prompts import ADJUST_PROMPTS, SYSTEM_PROMPTS
-from .tools import HANDLERS, TOOLS, ToolError
+from .tools import TOOLS, ToolError
 
 log = logging.getLogger("fitos.coach")
 
@@ -91,12 +92,9 @@ def _ficha(db) -> str:
 
 
 def _run_tool(name: str, args: dict) -> tuple[str, bool]:
-    fn = HANDLERS.get(name)
-    if fn is None:
-        return _("tool desconocida: {name}", name=name), True
     try:
         with session_scope() as db:
-            out = fn(db, args or {})
+            out = tools.run(db, name, args or {}, actor="llm")
         return json.dumps(out, ensure_ascii=False, default=str)[:20000], False
     except ToolError as e:
         return f"Error: {e}", True

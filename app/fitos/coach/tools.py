@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from contextvars import ContextVar
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -21,6 +22,10 @@ from ..training import service as tr
 
 class ToolError(Exception):
     pass
+
+
+# Who a write is attributed to in the audit log: "llm" (WhatsApp / web coach) or "mcp" (an MCP client)
+ACTOR: ContextVar[str] = ContextVar("fitos_tool_actor", default="llm")
 
 
 def _obj(props: dict, required: list[str] | None = None) -> dict:
@@ -213,7 +218,7 @@ def swap_exercise(db: Session, a: dict) -> dict:
 
     if ep and not eligible(ex, set(ep.tags)):
         raise ToolError(_("{name} no es posible con el equipo de {place}", name=ex.display_name, place=body.equipment_name(ep)))
-    tr.swap_item(db, tr.active_session(db), item, ex, (a.get("reason") or "coach")[:32], actor="llm")
+    tr.swap_item(db, tr.active_session(db), item, ex, (a.get("reason") or "coach")[:32], actor=ACTOR.get())
     return {"ok": True, "item": item.id, "exercise": _ex_brief(ex), "target_kg": item.target_weight_kg}
 
 
@@ -235,7 +240,7 @@ def log_set(db: Session, a: dict) -> dict:
         entries.append(SetEntry(reps=reps, weight_kg=kg, rir=rir))
     if not entries or len(entries) > 10:
         raise ToolError(_("entre 1 y 10 sets"))
-    out = tr.log_sets(db, ws, item, entries, raw_text="(coach)", actor="llm")
+    out = tr.log_sets(db, ws, item, entries, raw_text="(coach)", actor=ACTOR.get())
     return {"ok": True, "logged": [{"set": s.set_idx, "reps": s.reps, "kg": s.weight_kg} for s in out],
             "exercise": item.exercise.display_name}
 
@@ -244,7 +249,7 @@ def delete_last_set(db: Session, _a: dict) -> dict:
     ws = tr.active_session(db)
     if not ws:
         raise ToolError(_("no hay sesión activa"))
-    last = tr.undo_last_set(db, ws, actor="llm")
+    last = tr.undo_last_set(db, ws, actor=ACTOR.get())
     return {"ok": bool(last)}
 
 
@@ -263,3 +268,30 @@ HANDLERS: dict[str, Callable[[Session, dict], Any]] = {
     "get_body_metrics": get_body_metrics, "swap_exercise": swap_exercise, "log_set": log_set,
     "delete_last_set": delete_last_set, "log_body_weight": log_body_weight,
 }
+
+# read: no side effects · log: records what the person just did (runs at once) · change: edits plans or the
+# live session (from the chats it waits for a yes, see coach/pending.py)
+Kind = Literal["read", "log", "change"]
+KINDS: dict[str, Kind] = {
+    "get_profile": "read", "get_today": "read", "get_recent_sessions": "read", "get_exercise_history": "read",
+    "search_exercises": "read", "find_alternatives": "read", "get_metrics": "read", "get_labs": "read",
+    "get_body_metrics": "read", "log_set": "log", "delete_last_set": "log", "log_body_weight": "log",
+    "swap_exercise": "change",
+}
+
+
+def specs(kinds: set[str] | None = None) -> list[dict]:
+    """The tool definitions (JSON schemas), optionally only some kinds."""
+    return [t for t in TOOLS if kinds is None or KINDS[t["name"]] in kinds]
+
+
+def run(db: Session, name: str, args: dict, *, actor: str = "llm") -> Any:
+    """Run one tool as `actor`. Raises ToolError for an unknown tool or a refused call."""
+    fn = HANDLERS.get(name)
+    if fn is None:
+        raise ToolError(_("tool desconocida: {name}", name=name))
+    token = ACTOR.set(actor)
+    try:
+        return fn(db, args or {})
+    finally:
+        ACTOR.reset(token)
