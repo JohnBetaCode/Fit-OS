@@ -14,9 +14,9 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session
 
+from ..coach import llm
 from ..core import prefs
 from ..core.db import get_db
-from ..core.settings import get_settings
 from ..core.timeutil import fmt_date, local_today, to_local
 from ..i18n import _
 from ..integrations import renpho, whoop
@@ -56,9 +56,9 @@ async def integrations_page(request: Request, db: Session = Depends(get_db)):
     from ..coach.llm import spent_today_usd
     from ..jobs import waha_health
 
-    s = get_settings()
     return render(request, "integrations.html", "integraciones", waha=waha_health, gym_chat=bool(gym_chat()),
-                  llm_mode=s.llm_mode, llm_spent=spent_today_usd(),
+                  llm_mode=llm.config()["mode"], llm_cfg=llm.config(), llm_models=list(llm.PRICES),
+                  llm_spent=spent_today_usd(),
                   budget=float(prefs.get(db, "llm_daily_budget_usd")),
                   renpho_email=renpho.linked_email(), renpho_status=_status(db, renpho.STATUS_PREF),
                   whoop_ready=whoop.configured(), whoop_linked=whoop.linked(), whoop_source=whoop.app_source(),
@@ -129,6 +129,26 @@ def _whoop_sync(db: Session) -> None:
 def _is_admin(request: Request) -> bool:
     acc = getattr(request.state, "account", None)
     return bool(acc and acc.is_admin) and not getattr(request.state, "read_only", False)
+
+
+@router.post("/integraciones/claude")
+def claude_save(request: Request, mode: str = Form(""), model: str = Form(""), api_key: str = Form("")):
+    """Admin: turn the coach on or off, pick its model and store the Anthropic key (encrypted; never shown)."""
+    if not _is_admin(request):
+        raise HTTPException(403)
+    try:
+        llm.save_config(mode, model, api_key)
+    except ValueError as e:
+        raise HTTPException(400, _("Valor no válido: {value}", value=str(e)[:40])) from e
+    return _back("claude")
+
+
+@router.post("/integraciones/claude/quitar")
+def claude_clear(request: Request):
+    if not _is_admin(request):
+        raise HTTPException(403)
+    llm.clear_config()
+    return _back("claude")
 
 
 @router.post("/integraciones/whoop/app")

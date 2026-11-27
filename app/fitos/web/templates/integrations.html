@@ -99,9 +99,23 @@
       <li>{{ _("Grupo configurado:") }} <b class="text-ink">{{ _("sí") if gym_chat else _("no (WA_GYM_CHAT_ID)") }}</b></li>
     </ul>
   </section>
-  <section class="card">
+  <section id="claude" class="card">
     {{ head("🧠", "Claude (coach)", llm_mode, "ok" if llm_mode != "off" else "", _("El coach que responde en el chat y ajusta el plan de la mañana.")) }}
-    <p class="text-sm text-mute">{{ _("Gasto de hoy:") }} <b class="text-ink num">US$ {{ "%.3f"|format(llm_spent) }}</b> {{ _("de {budget}", budget="%.2f"|format(budget)) }}</p>
+    <p class="text-sm text-mute">{{ _("Gasto de hoy:") }} <b class="text-ink num">US$ {{ "%.3f"|format(llm_spent) }}</b> {{ _("de {budget}", budget="%.2f"|format(budget)) }} · {{ _("modelo") }} <span class="num text-ink">{{ llm_cfg.model }}</span></p>
+    {% if account and account.is_admin %}
+    <div class="mt-4 pt-3 border-t border-line">
+      <div class="text-xs text-mute uppercase tracking-wide mb-2">{{ _("Coach del servidor (solo admin)") }}</div>
+      <p class="text-sm text-mute mb-2">{% if llm_cfg.key_source %}✅ {{ _("API key guardada") }} · {{ _("desde el .env") if llm_cfg.key_source == "env" else _("desde la web") }}{% else %}{{ _("Sin API key: pega una de console.anthropic.com.") }}{% endif %}</p>
+      <form method="post" action="/integraciones/claude" class="grid gap-2 md:grid-cols-4 items-end" autocomplete="off">
+        <label><span class="label">{{ _("Coach") }}</span><select name="mode" class="input">{% for m, lbl in [("off", _("apagado")), ("live", _("encendido"))] %}<option value="{{ m }}" {% if llm_cfg.mode == m %}selected{% endif %}>{{ lbl }}</option>{% endfor %}</select></label>
+        <label><span class="label">{{ _("Modelo") }}</span><select name="model" class="input">{% for m in llm_models %}<option value="{{ m }}" {% if llm_cfg.model == m %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+        <label><span class="label">API key</span><input name="api_key" type="password" class="input" autocomplete="new-password" spellcheck="false" placeholder="{{ _("vacío = no cambiar") }}"></label>
+        <div><button class="btn btn-accent">{{ _("Guardar") }}</button></div>
+      </form>
+      <p class="text-xs text-mute mt-2">{{ _("Se guarda cifrada en el servidor y no se vuelve a mostrar. El tope de gasto diario de cada persona está en Ajustes.") }}</p>
+      {% if llm_cfg.key_source == "web" %}<form method="post" action="/integraciones/claude/quitar" class="mt-2"><button class="btn">{{ _("Quitar la API key y la configuración") }}</button></form>{% endif %}
+    </div>
+    {% endif %}
   </section>
 
   <div class="text-xs text-mute uppercase tracking-wide mt-3 px-1">{{ _("Próximamente") }}</div>

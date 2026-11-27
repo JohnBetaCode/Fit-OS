@@ -16,7 +16,6 @@ from sqlalchemy import func, select
 from ..body import service as body
 from ..core.db import session_scope
 from ..core.models import ChatMessage, ChatThread, PlannedItem, PlannedSession
-from ..core.settings import get_settings
 from ..core.timeutil import fmt_date, local_today
 from ..i18n import _, lang
 from ..training import service as tr
@@ -139,7 +138,6 @@ async def coach_reply(text: str, channel: str = "wa", thread_id: int | None = No
     """Un turno del coach. Devuelve el texto final o None si el LLM no está disponible (modo determinista)."""
     if not llm_mod.available():
         return None
-    s = get_settings()
     client = llm_mod.get_llm()
     with session_scope() as db:
         thread = _thread_for(db, channel, thread_id)
@@ -151,7 +149,7 @@ async def coach_reply(text: str, channel: str = "wa", thread_id: int | None = No
     final_text = ""
     turn_id = uuid.uuid4().hex
     for i in range(MAX_ITER + 1):
-        kw: dict[str, Any] = dict(model=s.llm_coach_model, system=_system_blocks(), tools=TOOLS, messages=messages,
+        kw: dict[str, Any] = dict(model=llm_mod.config()["model"], system=_system_blocks(), tools=TOOLS, messages=messages,
                                   max_tokens=4000, effort="low")
         if i == MAX_ITER:
             kw["tool_choice"] = {"type": "none"}
@@ -240,7 +238,6 @@ async def adjust_plan(plan_id: int, timeout_s: float = 45.0) -> None:
     """Pule el plan candidato con el LLM. Si no hay LLM, falla o tarda: el plan queda tal cual (siempre llega)."""
     if not llm_mod.available():
         return
-    s = get_settings()
     with session_scope() as db:
         plan = db.get(PlannedSession, plan_id)
         if plan is None:
@@ -248,7 +245,7 @@ async def adjust_plan(plan_id: int, timeout_s: float = 45.0) -> None:
         context, allowed = plan_context(db, plan)
     try:
         resp = await asyncio.wait_for(llm_mod.get_llm().parse(
-            "plan_adjust", PlanAdjust, model=s.llm_coach_model, effort="medium", max_tokens=8000,
+            "plan_adjust", PlanAdjust, model=llm_mod.config()["model"], effort="medium", max_tokens=8000,
             messages=[{"role": "user", "content": ADJUST_PROMPTS[lang()].format(context=context)}],
         ), timeout=timeout_s)
     except Exception:  # noqa: BLE001

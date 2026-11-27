@@ -47,11 +47,57 @@ def spent_today_usd() -> float:
         return float(db.scalar(select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0)).where(LlmCall.at >= start)) or 0)
 
 
+VAULT = "anthropic"  # server vault: {"api_key", "mode", "model"} saved by an admin on the Integrations page
+WEB_MODES = ("off", "live")
+
+
+def _saved() -> dict:
+    from ..integrations import common  # noqa: PLC0415
+
+    return common.server_vault_read(VAULT) or {}
+
+
+def api_key() -> str:
+    """The Anthropic key: ANTHROPIC_API_KEY in .env wins; else the one an admin saved on the web."""
+    return get_settings().anthropic_api_key or _saved().get("api_key") or ""
+
+
+def config() -> dict:
+    """Mode and model saved on the web override the environment; never saved → the environment."""
+    s, saved = get_settings(), _saved()
+    return {"mode": saved.get("mode") or s.llm_mode, "model": saved.get("model") or s.llm_coach_model,
+            "key_source": "env" if s.anthropic_api_key else ("web" if saved.get("api_key") else None)}
+
+
+def save_config(mode: str | None, model: str | None, key: str | None) -> None:
+    """Admin: store mode / model / key (an empty value keeps what was there). Raises ValueError on bad values."""
+    from ..integrations import common  # noqa: PLC0415
+
+    mode, model, key = (mode or "").strip(), (model or "").strip(), (key or "").strip()
+    if mode and mode not in WEB_MODES:
+        raise ValueError(mode)
+    if model and model not in PRICES:
+        raise ValueError(model)
+    if len(key) > 300:
+        raise ValueError("key")
+    new = dict(_saved())
+    new.update({k: v for k, v in (("mode", mode), ("model", model), ("api_key", key)) if v})
+    common.server_vault_write(VAULT, new)
+    set_llm(None)
+
+
+def clear_config() -> None:
+    from ..integrations import common  # noqa: PLC0415
+
+    common.server_vault_delete(VAULT)
+    set_llm(None)
+
+
 def available() -> bool:
-    s = get_settings()
-    if s.llm_mode == "off":
+    mode = config()["mode"]
+    if mode == "off":
         return False
-    if s.llm_mode == "live" and not s.anthropic_api_key:
+    if mode == "live" and not api_key():
         return False
     with session_scope() as db:
         budget = float(prefs.get(db, "llm_daily_budget_usd") or 0)
@@ -77,7 +123,7 @@ class LiveLLM:
     def __init__(self) -> None:
         import anthropic
 
-        self._client = anthropic.AsyncAnthropic(api_key=get_settings().anthropic_api_key, max_retries=2, timeout=90.0)
+        self._client = anthropic.AsyncAnthropic(api_key=api_key(), max_retries=2, timeout=90.0)
 
     async def chat(self, purpose: str, **kw) -> Any:
         """Turno con tools (beta para `fallbacks`). `kw` = model, system, tools, messages, effort, max_tokens."""
@@ -157,7 +203,7 @@ _llm: Any = None
 def get_llm() -> Any:
     global _llm
     if _llm is None:
-        _llm = FakeLLM() if get_settings().llm_mode == "fake" else LiveLLM()
+        _llm = FakeLLM() if config()["mode"] == "fake" else LiveLLM()
     return _llm
 
 
