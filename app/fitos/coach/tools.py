@@ -65,17 +65,47 @@ TOOLS: list[dict] = [
      "(usa find_alternatives antes). El peso objetivo lo recalcula el sistema.",
      "input_schema": _obj({"planned_item_id": {"type": "integer"}, "new_exercise_id": {"type": "string"},
                            "reason": {"type": "string"}})},
-    {"name": "log_set", "description": "Registra sets del ejercicio actual de la sesión activa (solo si el usuario los "
-     "dio en lenguaje libre y no como comando). weight_kg por mancuerna si son mancuernas.",
+    {"name": "log_set", "description": "Registra sets en la sesión activa (solo si el usuario los dio en lenguaje "
+     "libre y no como comando): en el ejercicio actual, o en `exercise_id` si es otro ejercicio del plan de hoy. "
+     "weight_kg por mancuerna si son mancuernas. Si no te dijo las reps o el peso, pregunta: no los inventes.",
      "input_schema": _obj({"sets": {"type": "array", "items": _obj({"reps": {"type": "integer"},
-                           "weight_kg": NUL_NUM, "rir": NUL_NUM})}})},
+                           "weight_kg": NUL_NUM, "rir": NUL_NUM})}, "exercise_id": NUL_STR})},
     {"name": "delete_last_set", "description": "Borra el último set registrado de la sesión activa.",
      "input_schema": _obj({})},
     {"name": "log_body_weight", "description": "Registra el peso corporal de hoy en kg.",
      "input_schema": _obj({"weight_kg": {"type": "number"}})},
 ]
 DATE = {"type": "string", "description": "YYYY-MM-DD"}
+PLAN_ITEM = _obj({"exercise": {"type": "string"}, "sets": {"type": "integer"},
+                  "reps": {"type": ["array", "null"], "items": {"type": "integer"}}, "rir": NUL_INT,
+                  "weight_kg": NUL_NUM, "minutes": {"type": ["array", "null"], "items": {"type": "number"}},
+                  "note": NUL_STR})
+CARDIO = _obj({"level": NUL_NUM, "speed_kmh": NUL_NUM, "incline_pct": NUL_NUM, "steps": NUL_INT,
+               "distance_km": NUL_NUM})
 TOOLS += [
+    {"name": "log_cardio", "description": "Registra cardio (minutos y detalles de la máquina) en la sesión activa: "
+     "en el ejercicio de cardio del plan de hoy (`exercise_id`) o en el actual.",
+     "input_schema": _obj({"minutes": {"type": "number"}, "exercise_id": NUL_STR, "details": CARDIO})},
+    {"name": "put_day_plan", "description": "Escribe el plan de un día (hoy o futuro) con exactamente estos "
+     "ejercicios; reemplaza un plan no empezado de ese día. Cada ítem: ejercicio (id del catálogo), series, reps "
+     "[min, max] o null, RIR, kg (null = el sistema propone por progresión), minutes [min, max] para cardio, y una "
+     "nota con la evidencia (última vez, por qué sube). No mueve la rotación del programa.",
+     "input_schema": _obj({"date": DATE, "focus": {"type": "string"}, "items": {"type": "array", "items": PLAN_ITEM},
+                           "rationale": NUL_STR})},
+    {"name": "move_plan", "description": "Mueve el plan no empezado de un día a otro (hoy o futuro) con todo: "
+     "ejercicios, notas, cargas y día del programa. El día de origen queda de descanso; si el destino tenía un plan "
+     "no empezado, se reemplaza.", "input_schema": _obj({"from": DATE, "to": DATE})},
+    {"name": "rest_day", "description": "Marca un día como descanso: si tiene plan sin empezar se salta; si aún no "
+     "tiene, se marca para que el mensaje de la mañana no mande plan.", "input_schema": _obj({"date": DATE})},
+    {"name": "add_exercise", "description": "Agrega un ejercicio del catálogo al plan de hoy (antes o durante el "
+     "entreno). Usa search_exercises antes para el id.", "input_schema": _obj({"exercise_id": {"type": "string"}})},
+    {"name": "remove_exercise", "description": "Quita un ejercicio del plan de hoy (durante el entreno queda como "
+     "saltado; no si ya tiene series).", "input_schema": _obj({"planned_item_id": {"type": "integer"}})},
+    {"name": "move_exercise", "description": "Sube o baja un ejercicio en el orden del plan de hoy.",
+     "input_schema": _obj({"planned_item_id": {"type": "integer"},
+                           "direction": {"type": "string", "enum": ["up", "down"]}})},
+    {"name": "finish_exercise", "description": "Da por terminado un ejercicio del entreno en curso con las series "
+     "que tenga.", "input_schema": _obj({"planned_item_id": {"type": "integer"}})},
     {"name": "get_context", "description": "Todo lo que un coach necesita para planificar un día, en un JSON: perfil, "
      "equipo, programa y próximo día, recuperación por músculo, series duras de los últimos 7 días contra la meta, "
      "ejercicios con su mejor serie, sesiones recientes serie por serie, planes de los próximos días, la sesión del "
@@ -250,7 +280,7 @@ def log_set(db: Session, a: dict) -> dict:
     ws = tr.active_session(db)
     if not ws:
         raise ToolError(_("no hay sesión activa"))
-    item = tr.current_item(db, ws)
+    item = _live_item_for(db, ws, a.get("exercise_id")) if a.get("exercise_id") else tr.current_item(db, ws)
     if not item:
         raise ToolError(_("no hay ejercicio actual"))
     entries = []
@@ -372,7 +402,174 @@ def get_composition(db: Session, a: dict) -> dict:
                                             for p in pts[-10:]]}
 
 
+def _live_item_for(db: Session, ws: WorkoutSession, exercise_id: str) -> PlannedItem:
+    """The item of today's live plan with this exercise."""
+    for it in ws.planned.items if ws.planned else []:
+        if it.exercise_id == exercise_id:
+            return it
+    raise ToolError(_("{id} no está en el plan de hoy", id=exercise_id))
+
+
+def _need_live(db: Session) -> WorkoutSession:
+    ws = tr.active_session(db)
+    if not ws:
+        raise ToolError(_("no hay sesión activa"))
+    return ws
+
+
+def _today_plan(db: Session):
+    plan = tr.plan_for(db, local_today())
+    if plan is None:
+        raise ToolError(_("hoy no hay plan"))
+    return plan
+
+
+def _service(fn: Callable[[], Any]) -> Any:
+    try:
+        return fn()
+    except (ValueError, LookupError) as e:
+        raise ToolError(str(e)) from e
+
+
+def log_cardio(db: Session, a: dict) -> dict:
+    from ..training import assist
+
+    ws = _need_live(db)
+    item = _live_item_for(db, ws, a["exercise_id"]) if a.get("exercise_id") else tr.current_item(db, ws)
+    if item is None:
+        raise ToolError(_("no hay ejercicio actual"))
+    minutes = float(a.get("minutes") or 0)
+    if not 1 <= minutes <= 300:
+        raise ToolError(_("minutos fuera de rango: {n}", n=minutes))
+    _service(lambda: assist.log_cardio(db, ws, item, minutes, dict(a.get("details") or {})))
+    return {"ok": True, "exercise": item.exercise.display_name, "minutes": minutes}
+
+
+def _plan_items(items: list[dict]) -> list[dict]:
+    out = []
+    for it in items or []:
+        spec = {"exercise": it["exercise"], "sets": it.get("sets") or 3}
+        for k in ("reps", "rir", "weight_kg", "minutes", "note"):
+            if it.get(k) is not None:
+                spec[k] = it[k]
+        out.append(spec)
+    return out
+
+
+def put_day_plan(db: Session, a: dict) -> dict:
+    d = _day(a.get("date"), "date")
+    if d < local_today():
+        raise ToolError(_("no escribo planes de días que ya pasaron"))
+    summary = summarize(db, "put_day_plan", a)
+    plan = _service(lambda: tr.put_custom_plan(db, d, (a.get("focus") or "Plan")[:80], _plan_items(a.get("items")),
+                                                rationale=a.get("rationale")))
+    return {"ok": True, "plan_id": plan.id, "summary": summary}
+
+
+def move_plan(db: Session, a: dict) -> dict:
+    summary = summarize(db, "move_plan", a)
+    src, dst = _day(a.get("from"), "from"), _day(a.get("to"), "to")
+    plan = _service(lambda: tr.move_plan(db, src, dst, actor=ACTOR.get()))
+    return {"ok": True, "plan_id": plan.id, "summary": summary}
+
+
+def rest_day(db: Session, a: dict) -> dict:
+    summary = summarize(db, "rest_day", a)
+    d = _day(a.get("date"), "date")
+    _service(lambda: tr.rest_day(db, d, actor=ACTOR.get()))
+    return {"ok": True, "summary": summary}
+
+
+def add_exercise(db: Session, a: dict) -> dict:
+    from ..training import assist
+
+    summary = summarize(db, "add_exercise", a)
+    plan = _today_plan(db)
+    item = _service(lambda: assist.add(db, plan, exercise_id=str(a.get("exercise_id"))))
+    return {"ok": True, "planned_item_id": item.id, "summary": summary}
+
+
+def remove_exercise(db: Session, a: dict) -> dict:
+    from ..training import assist
+
+    summary = summarize(db, "remove_exercise", a)
+    item = _today_item(db, int(a["planned_item_id"]))
+    _service(lambda: assist.remove(db, item))
+    return {"ok": True, "summary": summary}
+
+
+def move_exercise(db: Session, a: dict) -> dict:
+    from ..training import assist
+
+    summary = summarize(db, "move_exercise", a)
+    item = _today_item(db, int(a["planned_item_id"]))
+    _service(lambda: assist.move(db, item, -1 if a.get("direction") == "up" else 1))
+    return {"ok": True, "summary": summary}
+
+
+def finish_exercise(db: Session, a: dict) -> dict:
+    from ..training import assist
+
+    summary = summarize(db, "finish_exercise", a)
+    ws = _need_live(db)
+    item = _today_item(db, int(a["planned_item_id"]))
+    _service(lambda: assist.finish_item(db, ws, item))
+    return {"ok": True, "summary": summary}
+
+
+def summarize(db: Session, name: str, a: dict) -> str:
+    """One line a person can say yes or no to (used for proposals and as the result of a change)."""
+    from ..core.timeutil import fmt_date
+
+    def day(key: str) -> str:
+        try:
+            return fmt_date(date.fromisoformat(str(a.get(key))))
+        except ValueError:
+            return str(a.get(key))
+
+    def item_name() -> str:
+        it = db.get(PlannedItem, int(a.get("planned_item_id") or 0))
+        return it.exercise.display_name if it else str(a.get("planned_item_id"))
+
+    def ex_name(key: str) -> str:
+        ex = db.get(Exercise, str(a.get(key)))
+        return ex.display_name if ex else str(a.get(key))
+
+    if name == "move_plan":
+        text = _("Mover el plan del {src} al {dst}", src=day("from"), dst=day("to"))
+        try:
+            target = tr.plan_for(db, date.fromisoformat(str(a.get("to"))))
+        except ValueError:
+            target = None
+        if target is not None and target.status in ("proposed", "accepted"):
+            text += " " + _("(reemplaza «{focus}»)", focus=_(target.focus_label))
+        return text + " " + _("y dejar el {src} de descanso", src=day("from"))
+    if name == "rest_day":
+        return _("Dejar el {day} de descanso", day=day("date"))
+    if name == "put_day_plan":
+        return _("Plan del {day}: {focus}, {n} ejercicios", day=day("date"), focus=a.get("focus") or "",
+                 n=len(a.get("items") or []))
+    if name == "add_exercise":
+        return _("Agregar {name} al plan de hoy", name=ex_name("exercise_id"))
+    if name == "remove_exercise":
+        return _("Quitar {name} del plan de hoy", name=item_name())
+    if name == "move_exercise":
+        return (_("Subir {name} en el orden de hoy", name=item_name()) if a.get("direction") == "up"
+                else _("Bajar {name} en el orden de hoy", name=item_name()))
+    if name == "finish_exercise":
+        it = db.get(PlannedItem, int(a.get("planned_item_id") or 0))
+        ws = tr.active_session(db)
+        n = len(tr.item_sets(ws, it)) if it and ws else 0
+        return _("Terminar {name} con {n} series", name=item_name(), n=n)
+    if name == "swap_exercise":
+        return _("Cambiar {old} por {new}", old=item_name(), new=ex_name("new_exercise_id"))
+    return name
+
+
 HANDLERS: dict[str, Callable[[Session, dict], Any]] = {
+    "log_cardio": log_cardio, "put_day_plan": put_day_plan, "move_plan": move_plan, "rest_day": rest_day,
+    "add_exercise": add_exercise, "remove_exercise": remove_exercise, "move_exercise": move_exercise,
+    "finish_exercise": finish_exercise,
     "get_context": get_context, "get_plans": get_plans, "get_wearable_days": get_wearable_days,
     "get_activities": get_activities, "get_rest_summary": get_rest_summary, "get_composition": get_composition,
     "get_profile": get_profile, "get_today": get_today, "get_recent_sessions": get_recent_sessions,
@@ -390,7 +587,9 @@ KINDS: dict[str, Kind] = {
     "search_exercises": "read", "find_alternatives": "read", "get_metrics": "read", "get_labs": "read",
     "get_body_metrics": "read", "log_set": "log", "delete_last_set": "log", "log_body_weight": "log",
     "swap_exercise": "change", "get_context": "read", "get_plans": "read", "get_wearable_days": "read",
-    "get_activities": "read", "get_rest_summary": "read", "get_composition": "read",
+    "get_activities": "read", "get_rest_summary": "read", "get_composition": "read", "log_cardio": "log",
+    "put_day_plan": "change", "move_plan": "change", "rest_day": "change", "add_exercise": "change",
+    "remove_exercise": "change", "move_exercise": "change", "finish_exercise": "change",
 }
 
 

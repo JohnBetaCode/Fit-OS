@@ -109,3 +109,76 @@ def test_get_context_and_composition(db):
     assert "profile" in ctx and "week" in ctx
     comp = tools.run(db, "get_composition", {"days": 90})
     assert "verdict" in comp and "points" in comp
+
+
+# ── log and change tools ────────────────────────────────────────────────────
+from test_days import world  # noqa: E402, F401 (fixture)
+
+from fitos.body import days  # noqa: E402
+from fitos.core.timeutil import fmt_date  # noqa: E402
+from fitos.training import service as tr  # noqa: E402
+
+LIVE_ITEMS = [{"exercise": "db_row", "sets": 3, "reps": [8, 12], "weight_kg": 30},
+              {"exercise": "db_curl", "sets": 3, "reps": [10, 12], "weight_kg": 12},
+              {"exercise": "goblet_squat", "sets": 1, "minutes": [10, 10]}]
+
+
+def _live(db):
+    plan = tr.put_custom_plan(db, local_today(), "Espalda", LIVE_ITEMS)
+    return plan, tr.start_session(db, plan)
+
+
+def test_log_set_can_target_any_exercise_of_today(world, db):  # noqa: F811
+    plan, ws = _live(db)
+    out = tools.run(db, "log_set", {"sets": [{"reps": 12, "weight_kg": 12, "rir": 2}], "exercise_id": "db_curl"})
+    assert out["exercise"] and [s.exercise_id for s in ws.sets] == ["db_curl"]
+    assert tr.current_item(db, ws).exercise_id == "db_row"  # the current one stays
+    with pytest.raises(tools.ToolError):
+        tools.run(db, "log_set", {"sets": [{"reps": 8, "weight_kg": 50, "rir": 2}], "exercise_id": "bb_squat"})
+
+
+def test_log_cardio_minutes(world, db):  # noqa: F811
+    plan, ws = _live(db)
+    tools.run(db, "log_cardio", {"minutes": 20, "exercise_id": "goblet_squat",
+                                 "details": {"level": None, "speed_kmh": 4.5, "incline_pct": 10, "steps": None,
+                                             "distance_km": None}})
+    st = [s for s in ws.sets if s.exercise_id == "goblet_squat"][0]
+    assert st.duration_s == 1200 and st.extra == {"speed_kmh": 4.5, "incline_pct": 10}
+
+
+def test_change_tools_on_the_live_plan(world, db):  # noqa: F811
+    plan, ws = _live(db)
+    out = tools.run(db, "add_exercise", {"exercise_id": "crunch"})
+    added = [i for i in plan.items if i.exercise_id == "crunch"][0]
+    assert out["ok"] and added.exercise.display_name in out["summary"]
+    tools.run(db, "move_exercise", {"planned_item_id": added.id, "direction": "up"})
+    assert sorted(plan.items, key=lambda i: i.order_idx)[-2].exercise_id == "crunch"
+    tools.run(db, "remove_exercise", {"planned_item_id": added.id})
+    assert added.status == "skipped"
+    row = [i for i in plan.items if i.exercise_id == "db_row"][0]
+    tools.run(db, "log_set", {"sets": [{"reps": 10, "weight_kg": 30, "rir": 2}], "exercise_id": None})
+    out = tools.run(db, "finish_exercise", {"planned_item_id": row.id})
+    assert row.status == "done" and "1" in out["summary"]
+
+
+def test_plan_tools(world, db):  # noqa: F811
+    d = local_today() + timedelta(days=1)
+    out = tools.run(db, "put_day_plan", {"date": d.isoformat(), "focus": "Pierna", "rationale": None, "items": [
+        {"exercise": "goblet_squat", "sets": 3, "reps": [8, 12], "rir": 2, "weight_kg": 20, "minutes": None,
+         "note": "calibra"}]})
+    assert out["ok"] and tr.plan_for(db, d).focus_label == "Pierna"
+    out = tools.run(db, "move_plan", {"from": d.isoformat(), "to": (d + timedelta(days=1)).isoformat()})
+    assert tr.plan_for(db, d + timedelta(days=1)).focus_label == "Pierna" and tr.plan_for(db, d).status == "skipped"
+    out = tools.run(db, "rest_day", {"date": (d + timedelta(days=3)).isoformat()})
+    assert days.between(db, d + timedelta(days=3), d + timedelta(days=3))
+    with pytest.raises(tools.ToolError):
+        tools.run(db, "move_plan", {"from": d.isoformat(), "to": (d - timedelta(days=5)).isoformat()})
+
+
+def test_summaries_name_the_change(world, db):  # noqa: F811
+    d = local_today() + timedelta(days=1)
+    tr.put_custom_plan(db, d, "Pierna", LIVE_ITEMS[:1])
+    s = tools.summarize(db, "move_plan", {"from": d.isoformat(), "to": (d + timedelta(days=1)).isoformat()})
+    assert fmt_date(d) in s and fmt_date(d + timedelta(days=1)) in s
+    assert fmt_date(d) in tools.summarize(db, "rest_day", {"date": d.isoformat()})
+    assert tools.KINDS["move_plan"] == "change" and tools.KINDS["log_cardio"] == "log"
