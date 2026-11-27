@@ -12,9 +12,9 @@ from ..core.models import AuditLog, DayLog
 from ..core.timeutil import local_today
 from ..i18n import _
 
-KINDS = ("sick", "injured", "travel")
-KIND_ES = {"sick": "Enfermo", "injured": "Lesionado", "travel": "De viaje"}
-KIND_ICON = {"sick": "🤒", "injured": "🩹", "travel": "✈️"}
+KINDS = ("sick", "injured", "travel", "rest")
+KIND_ES = {"sick": "Enfermo", "injured": "Lesionado", "travel": "De viaje", "rest": "Descanso"}
+KIND_ICON = {"sick": "🤒", "injured": "🩹", "travel": "✈️", "rest": "😴"}
 
 
 def label(kind: str) -> str:

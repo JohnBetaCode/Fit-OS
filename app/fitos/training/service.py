@@ -604,3 +604,61 @@ def put_custom_plan(db: Session, on: date, focus: str, items: list[dict], *, equ
     db.add(AuditLog(actor="user", tool="put_custom_plan", entity="planned_session", entity_id=str(plan.id),
                     after={"date": on.isoformat(), "focus": focus, "items": items}))
     return plan
+
+
+NOT_STARTED = ("proposed", "accepted")
+STARTED = ("active", "completed")
+
+
+def move_plan(db: Session, src: date, dst: date, *, actor: str = "user") -> PlannedSession:
+    """Move a not-started plan to another day: same items, notes, loads, focus and program day (so the rotation
+    advances when it is done on the new date). The source day becomes a rest day (`skipped`); a not-started plan
+    already on the target is replaced. Refused into the past, from or onto a started or finished workout."""
+    if dst < local_today():
+        raise ValueError(_("No puedo mover un plan a un día que ya pasó."))
+    if dst == src:
+        raise ValueError(_("El plan ya es de ese día."))
+    plan = plan_for(db, src)
+    if plan is None or plan.status == "skipped":
+        raise ValueError(_("El {day} no tiene un plan para mover.", day=src.isoformat()))
+    if plan.status in STARTED:
+        raise ValueError(_("El entreno del {day} ya empezó o terminó: no lo muevo.", day=src.isoformat()))
+    target = plan_for(db, dst)
+    if target is not None and target.status in STARTED:
+        raise ValueError(_("El {day} ya tiene un entreno empezado o hecho.", day=dst.isoformat()))
+    new = PlannedSession(date=dst, program_day_id=plan.program_day_id, focus_label=plan.focus_label,
+                         equipment_profile_id=plan.equipment_profile_id, status="proposed", source=plan.source,
+                         rationale=plan.rationale)
+    for it in sorted(plan.items, key=lambda i: i.order_idx):
+        new.items.append(PlannedItem(order_idx=len(new.items), slot=dict(it.slot or {}), exercise_id=it.exercise_id,
+                                     sets=it.sets, rep_min=it.rep_min, rep_max=it.rep_max, target_rir=it.target_rir,
+                                     target_weight_kg=it.target_weight_kg, target_note=it.target_note))
+    for old in db.scalars(select(PlannedSession).where(PlannedSession.date == dst,
+                                                      PlannedSession.status.in_((*NOT_STARTED, "skipped")))):
+        old.status = "replaced"
+    plan.status = "skipped"
+    db.add(new)
+    db.flush()
+    db.add(AuditLog(actor=actor, tool="move_plan", entity="planned_session", entity_id=str(new.id),
+                    after={"from": src.isoformat(), "to": dst.isoformat(), "source_plan": plan.id}))
+    return new
+
+
+def rest_day(db: Session, on: date, *, actor: str = "user") -> str:
+    """Make `on` a rest day: a not-started plan is skipped ("skipped"); a day with no plan yet gets a `rest` mark
+    so the morning message doesn't send one ("marked"). Refused on a started or finished workout."""
+    plan = plan_for(db, on)
+    if plan is not None and plan.status in STARTED:
+        raise ValueError(_("El entreno del {day} ya empezó o terminó.", day=on.isoformat()))
+    if plan is not None and plan.status in NOT_STARTED:
+        plan.status = "skipped"
+        db.add(AuditLog(actor=actor, tool="rest_day", entity="planned_session", entity_id=str(plan.id),
+                        after={"date": on.isoformat()}))
+        db.flush()
+        return "skipped"
+    if plan is not None:  # already skipped
+        return "skipped"
+    from ..body import days  # noqa: PLC0415
+
+    days.mark(db, on, "rest", source=actor)
+    return "marked"

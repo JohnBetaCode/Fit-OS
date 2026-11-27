@@ -282,4 +282,11 @@ EN: dict[str, str] = {
     "fecha inválida en {field}: {value}": "invalid date in {field}: {value}",
     "rango demasiado largo: máximo {n} días": "range too long: {n} days at most",
     "rango desconocido: {r}": "unknown range: {r}",
+    "El entreno del {day} ya empezó o terminó.": "The workout on {day} has started or is done.",
+    "El entreno del {day} ya empezó o terminó: no lo muevo.": "The workout on {day} has started or is done: I won't move it.",
+    "El plan ya es de ese día.": "The plan is already on that day.",
+    "El {day} no tiene un plan para mover.": "There's no plan on {day} to move.",
+    "El {day} ya tiene un entreno empezado o hecho.": "{day} already has a started or finished workout.",
+    "No puedo mover un plan a un día que ya pasó.": "I can't move a plan to a day that's already gone.",
+    "Descanso": "Rest",
 }
