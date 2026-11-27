@@ -182,3 +182,13 @@ def test_summaries_name_the_change(world, db):  # noqa: F811
     assert fmt_date(d) in s and fmt_date(d + timedelta(days=1)) in s
     assert fmt_date(d) in tools.summarize(db, "rest_day", {"date": d.isoformat()})
     assert tools.KINDS["move_plan"] == "change" and tools.KINDS["log_cardio"] == "log"
+
+
+def test_prompts_explain_confirmation_and_planning():
+    from fitos.coach.prompts import SYSTEM_PROMPTS
+
+    es, en = SYSTEM_PROMPTS["es"], SYSTEM_PROMPTS["en"]
+    assert "PENDIENTE" in es and "PENDING" in en
+    assert "progresión doble" in es and "double progression" in en
+    assert "put_day_plan" in es and "put_day_plan" in en and "get_context" in es and "get_context" in en
+    assert "aún no los puedes aplicar" not in es  # plans and moves are possible now
