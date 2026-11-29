@@ -116,7 +116,11 @@ def test_whole_workout_from_the_web(world):
         assert "en curso" in live.text and "Anotar serie 1" in live.text
         r = c.post("/entreno/series", data={"item_id": items[0], "reps": "8", "weight_kg": "60", "rir": "2"})
         assert "descanso=" in r.headers["location"]
-        assert "Anotar serie 2" in c.get("/entreno").text
+        live = c.get("/entreno").text
+        assert "Anotar serie 2" in live
+        # the exercise being done wears a yellow rim, on Train and on Today
+        assert f'class="card doing border-warn ring-1 ring-warn" id="item-{items[0]}"' in live
+        assert f'id="item-{items[1]}"' in live and live.count("card doing") == 1
         c.post(f"/entreno/items/{items[2]}", data={"action": "focus"})
         c.post("/entreno/series", data={"item_id": items[2], "reps": "12", "weight_kg": "20", "rir": ""})
         r = c.post("/entreno/series", data={"item_id": items[2], "reps": "10", "weight_kg": "", "rir": ""})
@@ -177,6 +181,10 @@ def test_remove_from_today_and_log_several_cards(world):
         assert live.count('aria-label="Anotar serie 1"') == 3  # every pending card can take a set
         r = c.post("/entreno/series", data={"item_id": items[2], "reps": "10", "weight_kg": "30", "rir": ""})
         assert "descanso=" in r.headers["location"]
+        # yellow rim on the exercise being done (the card just logged on), on Train and on Today
+        train = c.get("/entreno").text
+        assert train.count("card doing") == 1 and f'ring-warn" id="item-{items[2]}"' in train
+        assert c.get("/").text.count('class="doing ') == 1
     with session_scope() as s:
         from fitos.core.models import Timer
 
