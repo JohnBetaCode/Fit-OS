@@ -159,7 +159,7 @@ def build_zip(db: Session) -> bytes:
         for ph in db.scalars(select(ProgressPhoto).order_by(ProgressPhoto.taken_on)):
             f = photos.file_of(ph)
             if f:
-                z.write(f, f"{root}/photos/{f.name}")
+                z.write(f, f"{root}/photos/{'meals/' if ph.kind == 'meal' else ''}{f.name}")
     return buf.getvalue()
 
 
@@ -173,7 +173,7 @@ favorite_exercises.csv  exercises you starred
 tables/                 every table as it is in the database (CSV)
 fit-os.json             the same tables in one JSON file
 report.html             a printable summary: open it in a browser and print to PDF
-photos/                 your progress photos (named by date)
+photos/                 your progress photos (named by date); photos/meals/ your meal photos
 
 This file contains health data. Keep it somewhere private.
 """

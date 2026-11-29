@@ -146,12 +146,30 @@
     <p class="text-xs text-mute mt-2">{{ _("También por WhatsApp: <b>cintura 84, pecho 102</b>. Mide en ayunas, a la misma hora, con la cinta sin apretar.")|safe }}</p>
   </section>
 
+  {% set pose_label = {"front": _("Frente"), "side": _("De lado"), "back": _("Espalda")} %}
+  {% macro photo_thumb(ph, move_to, move_icon, move_title) %}
+        <div class="relative">
+          <a href="/fotos/{{ ph.id }}" target="_blank"><img src="/fotos/{{ ph.id }}" class="w-24 h-32 object-cover rounded-lg bg-panel2" loading="lazy" alt="{{ ph.note or '' }}"></a>
+          <form method="post" action="/progreso/fotos/{{ ph.id }}/borrar" class="absolute top-1 right-1" onsubmit="return confirm({{ _("¿Borrar esta foto?")|tojson|forceescape }})"><button class="text-xs bg-black/60 rounded px-1">✕</button></form>
+          <form method="post" action="/progreso/fotos/{{ ph.id }}/tipo" class="absolute top-1 left-1"><input type="hidden" name="kind" value="{{ move_to }}"><button class="text-xs bg-black/60 rounded px-1" title="{{ move_title }}">{{ move_icon }}</button></form>
+          {% if ph.pose %}<span class="absolute bottom-1 left-1 text-[10px] bg-black/60 rounded px-1">{{ pose_label[ph.pose] }}</span>{% endif %}
+          {% if ph.analysis %}<span class="absolute bottom-1 right-1 text-[10px] bg-black/60 rounded px-1" title="{{ _("Tiene análisis") }}">📝</span>{% endif %}
+        </div>
+  {% endmacro %}
+  {% macro analyses(items) %}
+      {% for ph in items if ph.analysis %}
+      <details class="mb-2 text-sm"><summary class="cursor-pointer text-mute">📝 {{ _("Análisis") }}{% if ph.note %} · {{ ph.note }}{% endif %}</summary>
+        <p class="whitespace-pre-line mt-1">{{ ph.analysis }}</p></details>
+      {% endfor %}
+  {% endmacro %}
+
   <section id="fotos" class="card md:col-span-2">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
       <div class="h2 mb-0">{{ _("Fotos de progreso") }}</div>
       <form method="post" action="/progreso/fotos" enctype="multipart/form-data" class="flex flex-wrap items-center gap-2">
         <input type="file" name="files" accept="image/*" multiple required class="text-sm max-w-[14rem]">
         <input type="date" name="taken_on" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}" class="input py-1 w-40">
+        <select name="kind" class="input py-1 w-32"><option value="body">{{ _("Cuerpo") }}</option><option value="meal">{{ _("Comida") }}</option></select>
         <button class="btn py-1">⬆️ {{ _("Subir") }}</button>
       </form>
     </div>
@@ -167,17 +185,28 @@
       {% endif %}
       {% for day, items in photo_days %}
       <div class="text-sm text-mute mb-1 capitalize">{{ fmt_date(day) }}</div>
-      <div class="flex flex-wrap gap-2 mb-3">
-        {% for ph in items %}
-        <div class="relative">
-          <a href="/fotos/{{ ph.id }}" target="_blank"><img src="/fotos/{{ ph.id }}" class="w-24 h-32 object-cover rounded-lg bg-panel2" loading="lazy" alt="{{ ph.note or '' }}"></a>
-          <form method="post" action="/progreso/fotos/{{ ph.id }}/borrar" class="absolute top-1 right-1" onsubmit="return confirm({{ _("¿Borrar esta foto?")|tojson|forceescape }})"><button class="text-xs bg-black/60 rounded px-1">✕</button></form>
-        </div>
-        {% endfor %}
+      <div class="flex flex-wrap gap-2 mb-2">
+        {% for ph in items %}{{ photo_thumb(ph, "meal", "🍽️", _("Es una comida: mover a Comidas")) }}{% endfor %}
       </div>
+      {{ analyses(items) }}
       {% endfor %}
     {% else %}
     <p class="text-sm text-mute">{{ _("Manda una foto al grupo de WhatsApp sin texto (o con <b>progreso</b>), o súbela aquí. Misma luz, misma pose y misma hora para poder comparar.")|safe }}</p>
+    {% endif %}
+  </section>
+
+  <section id="comidas" class="card md:col-span-2">
+    <div class="h2">{{ _("Comidas") }}</div>
+    {% if meal_days %}
+      {% for day, items in meal_days %}
+      <div class="text-sm text-mute mb-1 capitalize">{{ fmt_date(day) }}</div>
+      <div class="flex flex-wrap gap-2 mb-2">
+        {% for ph in items %}{{ photo_thumb(ph, "body", "🧍", _("Es del cuerpo: mover a Fotos de progreso")) }}{% endfor %}
+      </div>
+      {{ analyses(items) }}
+      {% endfor %}
+    {% else %}
+    <p class="text-sm text-mute">{{ _("Manda la foto del plato al grupo de WhatsApp con la palabra <b>comida</b> (o almuerzo, desayuno, cena), o súbela arriba como Comida.")|safe }}</p>
     {% endif %}
   </section>
 

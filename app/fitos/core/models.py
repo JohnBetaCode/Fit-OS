@@ -387,7 +387,8 @@ class DayLog(Base):
 
 
 class ProgressPhoto(Base):
-    """A progress photo: the file lives in `$DATA_DIR/users/<name>/photos/`, never in the database or in git."""
+    """A photo of the body (progress) or of a meal: the file lives in `$DATA_DIR/users/<name>/photos/`, never in
+    the database or in git. `analysis` holds a coach's reading of it (body composition, a meal's macros)."""
 
     __tablename__ = "progress_photos"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -398,6 +399,10 @@ class ProgressPhoto(Base):
     note: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str] = mapped_column(String(8), default="web")  # web | wa
     wa_id: Mapped[str | None] = mapped_column(String(128))
+    kind: Mapped[str] = mapped_column(String(8), default="body", server_default="body", index=True)  # body | meal
+    pose: Mapped[str | None] = mapped_column(String(8))  # front | side | back (body photos)
+    analysis: Mapped[str | None] = mapped_column(Text)
+    analyzed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 

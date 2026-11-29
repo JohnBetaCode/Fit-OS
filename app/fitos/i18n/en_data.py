@@ -170,6 +170,7 @@ EN: dict[str, str] = {
     "De viaje": "Travelling",
     "Solo fotos (JPG, PNG, WebP o HEIC)": "Photos only (JPG, PNG, WebP or HEIC)",
     "La foto pesa más de 15 MB": "The photo is over 15 MB",
+    "Tipo de foto no válido": "Invalid photo type",
     "Gym": "Gym",
     "Casa": "Home",
     "valor fuera de rango para {kind}: {value}": "value out of range for {kind}: {value}",

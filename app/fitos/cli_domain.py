@@ -100,6 +100,56 @@ def _export(args) -> int:
     return 0
 
 
+def _photos_list(args) -> int:
+    """`fitos photos list`: the photo library as JSON lines (id, date, kind, pose, note, analysed, file)."""
+    import json
+    from datetime import date
+
+    from sqlalchemy import select
+
+    from .body import photos
+    from .core.db import session_scope
+    from .core.models import ProgressPhoto
+
+    with session_scope() as db:
+        q = select(ProgressPhoto).order_by(ProgressPhoto.taken_on, ProgressPhoto.id)
+        if args.kind:
+            q = q.where(ProgressPhoto.kind == args.kind)
+        if args.since:
+            q = q.where(ProgressPhoto.taken_on >= date.fromisoformat(args.since))
+        if args.pending:
+            q = q.where(ProgressPhoto.analysis.is_(None))
+        for ph in db.scalars(q):
+            f = photos.file_of(ph)
+            print(json.dumps({"id": ph.id, "date": ph.taken_on.isoformat(), "kind": ph.kind, "pose": ph.pose,
+                              "note": ph.note, "source": ph.source, "analysed": ph.analysis is not None,
+                              "file": str(f) if f else None}, ensure_ascii=False))
+    return 0
+
+
+def _photos_set(args) -> int:
+    """`fitos photos set ID`: change a photo's kind or pose, or store its analysis (text, a file, or - for stdin)."""
+    import sys
+
+    from .body import photos
+    from .core.db import session_scope
+    from .core.models import ProgressPhoto
+
+    analysis = args.analysis
+    if args.analysis_file:
+        analysis = (sys.stdin.read() if args.analysis_file == "-"
+                    else Path(args.analysis_file).read_text(encoding="utf-8"))
+    with session_scope() as db:
+        ph = db.get(ProgressPhoto, args.id)
+        if ph is None:
+            print(f"no photo {args.id}")
+            return 1
+        photos.update(db, ph, kind=args.kind, pose=args.pose, analysis=analysis)
+        print(f"photo {ph.id}: {ph.kind}{' · ' + ph.pose if ph.pose else ''}"
+              f"{' · analysis saved' if ph.analysis else ''}")
+    return 0
+
+
 def register(sub) -> None:
     from .catalog.cli import register as catalog_register
     from .demo import register as demo_register
@@ -124,6 +174,20 @@ def register(sub) -> None:
     show = plan.add_parser("show", help="the plan of a day (default today)")
     show.add_argument("date", nargs="?")
     show.set_defaults(fn=_plan_show)
+    ph = sub.add_parser("photos", help="body and meal photo library").add_subparsers(dest="photos_cmd",
+                                                                                   required=True)
+    pl = ph.add_parser("list", help="photos as JSON lines (with the file path, for analysis)")
+    pl.add_argument("--kind", choices=["body", "meal"])
+    pl.add_argument("--since", default="", help="from this date (YYYY-MM-DD)")
+    pl.add_argument("--pending", action="store_true", help="only photos without an analysis")
+    pl.set_defaults(fn=_photos_list)
+    ps = ph.add_parser("set", help="kind, pose or analysis of one photo")
+    ps.add_argument("id", type=int)
+    ps.add_argument("--kind", choices=["body", "meal"])
+    ps.add_argument("--pose", choices=["front", "side", "back", ""])
+    ps.add_argument("--analysis", help="the analysis text (\"\" clears it)")
+    ps.add_argument("--analysis-file", help="read the analysis from a file, or - for stdin")
+    ps.set_defaults(fn=_photos_set)
     exp = sub.add_parser("export", help="everything you logged, in one ZIP (contains health data)")
     exp.add_argument("out")
     exp.set_defaults(fn=_export)

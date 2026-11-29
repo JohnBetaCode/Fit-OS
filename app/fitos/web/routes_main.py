@@ -313,7 +313,8 @@ def progress_page(request: Request, exercise_id: str | None = None, rango: str =
         measures=body.latest_by_kind(db, body.MEASUREMENTS), measure_kinds=body.MEASUREMENTS,
         composition=body.latest_by_kind(db, body.COMPOSITION), **_recomp_ctx(db, rango, today),
         medals=_recent_medals(db, today),
-        metric_label=body.metric_label, metric_units=body.METRIC_UNITS, photo_days=photos.by_date(db),
+        metric_label=body.metric_label, metric_units=body.METRIC_UNITS, photo_days=photos.by_date(db, "body"),
+        meal_days=photos.by_date(db, "meal"), poses=photos.POSES,
         today=local_today(), wearable=_wearable_on(db), sources=_progress_sources(db, rango, today),
     )
 
@@ -489,17 +490,35 @@ async def log_measures(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/progreso/fotos")
 async def upload_photos(files: list[UploadFile] = File(...), taken_on: str = Form(""), note: str = Form(""),
-                        db: Session = Depends(get_db)):
+                        kind: str = Form("body"), db: Session = Depends(get_db)):
     on = date.fromisoformat(taken_on) if taken_on else local_today()
     if on > local_today():
         raise HTTPException(400, _("La fecha no puede ser futura"))
     for f in files:
         data = await f.read(photos.MAX_BYTES + 1)
         try:
-            photos.save(db, data, f.content_type or "", taken_on=on, note=note)
+            photos.save(db, data, f.content_type or "", taken_on=on, note=note, kind=kind)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-    return RedirectResponse("/progreso#fotos", status_code=303)
+    return RedirectResponse(f"/progreso#{_photo_anchor(kind)}", status_code=303)
+
+
+def _photo_anchor(kind: str) -> str:
+    return "comidas" if kind == "meal" else "fotos"
+
+
+@router.post("/progreso/fotos/{photo_id}/tipo")
+def set_photo_kind(photo_id: int, kind: str = Form(...), pose: str | None = Form(None),
+                   db: Session = Depends(get_db)):
+    """Move a photo between body and meals, or set a body photo's pose."""
+    ph = db.get(ProgressPhoto, photo_id)
+    if ph is None:
+        raise HTTPException(404)
+    try:
+        photos.update(db, ph, kind=kind, pose=pose)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return RedirectResponse(f"/progreso#{_photo_anchor(ph.kind)}", status_code=303)
 
 
 @router.get("/fotos/{photo_id}")
@@ -518,8 +537,9 @@ def delete_photo(photo_id: int, db: Session = Depends(get_db)):
     ph = db.get(ProgressPhoto, photo_id)
     if ph is None:
         raise HTTPException(404)
+    anchor = _photo_anchor(ph.kind)
     photos.delete(db, ph)
-    return RedirectResponse("/progreso#fotos", status_code=303)
+    return RedirectResponse(f"/progreso#{anchor}", status_code=303)
 
 
 @router.post("/progreso/peso")

@@ -120,8 +120,9 @@ EN: dict[str, str] = {
         "• a photo with no caption (or *progress*) — progress photo",
     "📏 Anotado: {items}": "📏 Logged: {items}",
     "Esto no parece real: {items}": "This doesn't look real: {items}",
-    "Por ahora guardo fotos de progreso: mándala sin texto o con *progreso*.":
-        "For now I keep progress photos: send it with no caption or with *progress*.",
+    "Guardo fotos de progreso (sin texto o con *progreso*) y de comidas (con *comida*).":
+        "I keep progress photos (no caption or *progress*) and meal photos (with *meal*).",
+    "🍽️ Comida guardada ({n} este mes).": "🍽️ Meal saved ({n} this month).",
     "No pude bajar la foto: WhatsApp/WAHA no la descargó. Súbela en Progreso.":
         "Couldn't get the photo: WhatsApp/WAHA didn't download it. Upload it in Progress.",
     "📸 Foto de progreso guardada ({n} este mes).": "📸 Progress photo saved ({n} this month).",

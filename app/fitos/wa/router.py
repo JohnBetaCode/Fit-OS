@@ -128,19 +128,23 @@ def _log_measurements(db, items: list[tuple[str, float]]) -> str:
 
 
 async def handle_media(msg_id: int, caption: str, media: dict, wa_id: str | None) -> str:
-    """An image in the group: a progress photo when it has no caption or a progress word."""
+    """An image in the group: a meal when the caption names one (comida, almuerzo...), a progress photo when it
+    has no caption or a progress word (a pose word, frente/perfil/espalda, sets the pose)."""
     from ..body import photos
     from .client import WahaError, get_client
 
     words = norm(caption)
     first = words.split(" ", 1)
     note = None
-    if words and words not in PHOTO_WORDS:
+    kind, pose = photos.caption_kind(words)
+    if kind == "meal":
+        note = caption.strip() or None
+    elif words and words not in PHOTO_WORDS and not all(t in photos.POSE_WORDS for t in words.split()):
         if first[0] in PHOTO_WORDS and len(first) > 1:
             note = caption.strip().split(" ", 1)[1]
         else:
             with session_scope() as db:
-                enqueue_text(db, _("Por ahora guardo fotos de progreso: mándala sin texto o con *progreso*."),
+                enqueue_text(db, _("Guardo fotos de progreso (sin texto o con *progreso*) y de comidas (con *comida*)."),
                              handler="media")
             return "media_unknown"
     mt = (media.get("mimetype") or "").lower()
@@ -151,7 +155,7 @@ async def handle_media(msg_id: int, caption: str, media: dict, wa_id: str | None
         return "photo_failed"
     if mt and not mt.startswith("image/"):
         with session_scope() as db:
-            enqueue_text(db, _("Por ahora guardo fotos de progreso: mándala sin texto o con *progreso*."),
+            enqueue_text(db, _("Guardo fotos de progreso (sin texto o con *progreso*) y de comidas (con *comida*)."),
                          handler="media")
         return "media_unknown"
     try:
@@ -166,14 +170,16 @@ async def handle_media(msg_id: int, caption: str, media: dict, wa_id: str | None
 
     with session_scope() as db:
         try:
-            photos.save(db, data, mt or ctype, note=note, source="wa", wa_id=wa_id)
+            photos.save(db, data, mt or ctype, note=note, source="wa", wa_id=wa_id, kind=kind, pose=pose)
         except ValueError as e:
             enqueue_text(db, str(e), handler="photo")
             return "photo_failed"
-        n = photos.count_since(db, local_today().replace(day=1))
+        n = photos.count_since(db, local_today().replace(day=1), kind=kind)
         base = get_settings().portal_base_url.rstrip("/")
-        enqueue_text(db, _("📸 Foto de progreso guardada ({n} este mes).", n=n)
-                     + (f" {base}/progreso#fotos" if base else ""), handler="photo")
+        text = (_("🍽️ Comida guardada ({n} este mes).", n=n) if kind == "meal"
+                else _("📸 Foto de progreso guardada ({n} este mes).", n=n))
+        enqueue_text(db, text + (f" {base}/progreso#{'comidas' if kind == 'meal' else 'fotos'}" if base else ""),
+                     handler="photo")
     return "photo"
 
 

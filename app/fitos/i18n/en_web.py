@@ -109,6 +109,17 @@ EN: dict[str, str] = {
     "Primera": "First",
     "Última": "Latest",
     "¿Borrar esta foto?": "Delete this photo?",
+    "De lado": "Side",
+    "Tiene análisis": "Has an analysis",
+    "Análisis": "Analysis",
+    "Comida": "Meal",
+    "Comidas": "Meals",
+    "Es una comida: mover a Comidas": "It's a meal: move to Meals",
+    "Es del cuerpo: mover a Fotos de progreso": "It's a body photo: move to Progress photos",
+    "Manda la foto del plato al grupo de WhatsApp con la palabra <b>comida</b> (o almuerzo, desayuno, cena), o "
+    "súbela arriba como Comida.":
+        "Send the photo of the plate to the WhatsApp group with the word <b>meal</b> (or lunch, breakfast, dinner), "
+        "or upload it above as Meal.",
     "Manda una foto al grupo de WhatsApp sin texto (o con <b>progreso</b>), o súbela aquí. Misma luz, misma pose y "
     "misma hora para poder comparar.":
         "Send a photo to the WhatsApp group with no caption (or with <b>progress</b>), or upload it here. Same light, "

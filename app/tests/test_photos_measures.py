@@ -59,13 +59,19 @@ async def test_photo_over_whatsapp(world, fake_wa):
     await handle_incoming(await _incoming(body="", kind="media", media=media, wa_id="ABC"))
     await handle_incoming(await _incoming(body="progreso frente", kind="media", media=media, wa_id="ABD"))
     await handle_incoming(await _incoming(body="mi almuerzo", kind="media", media=media, wa_id="ABE"))
+    await handle_incoming(await _incoming(body="espalda", kind="media", media=media, wa_id="ABF"))
+    await handle_incoming(await _incoming(body="mira esto", kind="media", media=media, wa_id="ABG"))
     await outbox.drain_once()
     texts = [s.text for s in fake_wa.sent]
     assert texts[0].startswith("📸 Foto de progreso guardada (1 este mes)") and "(2 este mes)" in texts[1]
-    assert "guardo fotos de progreso" in texts[2]
+    assert texts[2].startswith("🍽️ Comida guardada (1 este mes)")       # its own count
+    assert "(3 este mes)" in texts[3]
+    assert "y de comidas (con *comida*)" in texts[4]
     with session_scope() as db:
         rows = db.scalars(select(ProgressPhoto).order_by(ProgressPhoto.id)).all()
-        assert [(r.source, r.note) for r in rows] == [("wa", None), ("wa", "frente")]
+        assert [(r.source, r.kind, r.pose, r.note) for r in rows] == [
+            ("wa", "body", None, None), ("wa", "body", "front", "frente"), ("wa", "meal", None, "mi almuerzo"),
+            ("wa", "body", "back", None)]
         f = photos.file_of(rows[0])
         assert f.read_bytes() == JPEG and (f.stat().st_mode & 0o777) == 0o600
 
@@ -96,3 +102,70 @@ def test_web_measures_photos_and_export(world):
         assert c.get(f"/fotos/{ids[0]}").status_code == 404
     with session_scope() as db:
         assert body.latest_metric(db, "waist_cm").value == 85.5
+
+
+def test_caption_kind():
+    assert photos.caption_kind("") == ("body", None)
+    assert photos.caption_kind("almuerzo con mi mama") == ("meal", None)
+    assert photos.caption_kind("lunch") == ("meal", None)
+    assert photos.caption_kind("progreso perfil") == ("body", "side")
+
+
+def test_library_kinds_and_analysis(world):
+    with TestClient(app) as c:
+        c.post("/progreso/fotos", files=[("files", ("a.jpg", JPEG, "image/jpeg"))])
+        c.post("/progreso/fotos", data={"kind": "meal"}, files=[("files", ("b.jpg", JPEG, "image/jpeg"))])
+        assert c.post("/progreso/fotos", data={"kind": "drink"},
+                      files=[("files", ("c.jpg", JPEG, "image/jpeg"))]).status_code == 400
+        with session_scope() as db:
+            body_id, meal_id = [p.id for p in db.scalars(select(ProgressPhoto).order_by(ProgressPhoto.id))]
+            photos.update(db, db.get(ProgressPhoto, meal_id), analysis="~70 g proteína, ~900 kcal")
+        html = c.get("/progreso").text
+        assert 'id="comidas"' in html and "~70 g proteína, ~900 kcal" in html
+        assert c.post(f"/progreso/fotos/{body_id}/tipo", data={"kind": "meal"}).status_code == 200
+        assert c.post(f"/progreso/fotos/{body_id}/tipo", data={"kind": "drink"}).status_code == 400
+        z = zipfile.ZipFile(io.BytesIO(c.get("/ajustes/exportar").content))
+        assert sum("/photos/meals/" in n for n in z.namelist()) == 2
+    with session_scope() as db:
+        meal = db.get(ProgressPhoto, meal_id)
+        assert meal.analyzed_at is not None
+        photos.update(db, meal, analysis="")
+        assert meal.analysis is None and meal.analyzed_at is None
+        with pytest.raises(ValueError):
+            photos.update(db, meal, pose="front")              # meals have no pose
+
+
+def test_photos_cli(world, capsys, tmp_path):
+    import json
+
+    from fitos.cli_domain import _photos_list, _photos_set
+
+    with session_scope() as db:
+        a = photos.save(db, JPEG, "image/jpeg").id
+        b = photos.save(db, JPEG, "image/jpeg", kind="meal").id
+
+    class Args:
+        kind = None
+        since = ""
+        pending = True
+
+    _photos_list(Args())
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [r["id"] for r in rows] == [a, b] and rows[0]["file"].endswith(".jpg")
+    note = tmp_path / "a.txt"
+    note.write_text("Grasa ~17 %", encoding="utf-8")
+
+    class Set:
+        id = a
+        kind = None
+        pose = "front"
+        analysis = None
+        analysis_file = str(note)
+
+    assert _photos_set(Set()) == 0
+    assert "analysis saved" in capsys.readouterr().out  # its own confirmation line, not JSON
+    _photos_list(Args())
+    assert [json.loads(line)["id"] for line in capsys.readouterr().out.splitlines()][-1] == b
+    with session_scope() as db:
+        ph = db.get(ProgressPhoto, a)
+        assert (ph.pose, ph.analysis) == ("front", "Grasa ~17 %")
