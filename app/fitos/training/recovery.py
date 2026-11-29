@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 
 from ..catalog.service import MUSCLE_ES
 from ..core.models import WorkoutSession, WorkoutSet
-from ..core.timeutil import local_today, utcnow
+from ..core.timeutil import local_today, to_local, utcnow
 from .metrics import _is_hard
 
 LARGE = frozenset({"chest", "lats", "upper_back", "lower_back", "quads", "hamstrings", "glutes"})
@@ -80,7 +80,7 @@ def _contribs(s: WorkoutSet) -> list[tuple[str, float]]:
 def recovery(db: Session, now: datetime | None = None) -> list[MuscleRecovery]:
     """Every muscle in the catalog, most fatigued first."""
     now = now or utcnow()
-    today = local_today()
+    today = to_local(now).date()  # the window follows `now`, not the wall clock
     fatigue: dict[str, float] = defaultdict(float)
     last: dict[str, date] = {}
     rows = db.execute(
