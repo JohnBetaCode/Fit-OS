@@ -203,3 +203,20 @@ def test_meals_show_as_cards_with_score(world):
         assert meals.count('class="meal-card') == 2 and "6/10" in meals and "8/10" in meals
         assert "650 kcal" in meals and "32 g" in meals and "menos aguacate." in meals
         assert "7/10" in meals  # the day's average
+
+
+def test_body_photos_are_a_timeline_hidden_until_opened(world):
+    from datetime import date
+
+    with TestClient(app) as c:
+        for on in ("2026-11-01", "2026-11-15", "2026-11-15"):
+            c.post("/progreso/fotos", data={"taken_on": on}, files=[("files", ("a.jpg", JPEG, "image/jpeg"))])
+        with session_scope() as db:
+            ph = db.scalars(select(ProgressPhoto).where(ProgressPhoto.taken_on == date(2026, 11, 15))).first()
+            photos.update(db, ph, pose="front")
+        html = c.get("/progreso").text
+        section = html[html.index('id="fotos"'):html.index('id="comidas"')]
+        assert section.count('class="photo-day') == 2 and "2 fotos" in section and "Frente" in section
+        # nothing of the body is on screen until a day (or the comparison) is opened
+        assert "/fotos/" not in section.split("<details", 1)[0]
+        assert "<details open" not in section and "Comparar primera y última" in section
