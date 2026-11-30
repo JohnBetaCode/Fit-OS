@@ -4,7 +4,9 @@ image sent to the group: a meal when its caption says so) or from the Progress t
 
 from __future__ import annotations
 
+import re
 import secrets
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -110,6 +112,51 @@ def by_date(db: Session, kind: str | None = None) -> list[tuple[date, list[Progr
     for ph in db.scalars(q):
         groups.setdefault(ph.taken_on, []).append(ph)
     return list(groups.items())
+
+
+# A meal's analysis, as the coach writes it (CLI `fitos photos set --analysis`): a first line with the score, then
+# "Key: text" lines. "Nota: 6/10 · desayuno" / "Score: 8/10 · lunch"; "Estimado:" / "Estimate:" carries kcal
+# and protein. Free text without a score still shows, as one line.
+_SCORE = re.compile(r"^\s*(?:nota|score|calificaci[oó]n)\s*:\s*(\d+(?:[.,]\d+)?)\s*/\s*10\s*(?:[·\-–:]\s*(.+))?$", re.I)
+_KCAL = re.compile(r"(\d+)\s*kcal", re.I)
+_PROTEIN = re.compile(r"prote[ií]na?\s*~?\s*(\d+)\s*g", re.I)
+_LINE = re.compile(r"^\s*([A-Za-zÁÉÍÓÚáéíóúñÑ ]{2,20}):\s*(.+)$")
+
+
+@dataclass
+class MealCard:
+    score: float | None = None
+    label: str | None = None
+    kcal: int | None = None
+    protein_g: int | None = None
+    lines: list[tuple[str, str]] = field(default_factory=list)
+
+
+def meal_card(analysis: str | None) -> MealCard | None:
+    """The score, meal name, kcal, protein and the detail lines of a meal's analysis (None without one)."""
+    if not analysis or not analysis.strip():
+        return None
+    card = MealCard()
+    for raw in analysis.strip().splitlines():
+        if not raw.strip():
+            continue
+        m = _SCORE.match(raw)
+        if m and card.score is None and not card.lines:
+            card.score = float(m.group(1).replace(",", "."))
+            card.label = (m.group(2) or "").strip() or None
+            continue
+        if card.kcal is None and (k := _KCAL.search(raw)):
+            card.kcal = int(k.group(1))
+        if card.protein_g is None and (pr := _PROTEIN.search(raw)):
+            card.protein_g = int(pr.group(1))
+        kv = _LINE.match(raw)
+        card.lines.append((kv.group(1).strip(), kv.group(2).strip()) if kv else ("", raw.strip()))
+    return card
+
+
+def day_score(cards: list[MealCard | None]) -> float | None:
+    scores = [c.score for c in cards if c and c.score is not None]
+    return round(sum(scores) / len(scores), 1) if scores else None
 
 
 def count_since(db: Session, since: date, kind: str | None = None) -> int:

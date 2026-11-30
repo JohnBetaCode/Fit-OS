@@ -195,15 +195,40 @@
     {% endif %}
   </section>
 
+  {% macro score_badge(score, cls="") %}<span class="{{ cls }} rounded-full px-2 py-0.5 text-sm font-semibold num {% if score >= 8 %}bg-good text-black{% elif score >= 6 %}bg-warn text-black{% else %}bg-bad text-white{% endif %}">{{ '%g'|format(score) }}/10</span>{% endmacro %}
   <section id="comidas" class="card md:col-span-2">
     <div class="h2">{{ _("Comidas") }}</div>
     {% if meal_days %}
-      {% for day, items in meal_days %}
-      <div class="text-sm text-mute mb-1 capitalize">{{ fmt_date(day) }}</div>
-      <div class="flex flex-wrap gap-2 mb-2">
-        {% for ph in items %}{{ photo_thumb(ph, "body", "🧍", _("Es del cuerpo: mover a Fotos de progreso")) }}{% endfor %}
+      {% for day, items, avg in meal_days %}
+      <div class="flex items-center gap-2 text-sm text-mute mb-2 capitalize">{{ fmt_date(day) }}
+        {% if avg is not none %}<span class="normal-case">· {{ _("promedio del día") }}</span>{{ score_badge(avg, "text-xs") }}{% endif %}</div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 mb-4 items-start">
+        {% for ph, card in items %}
+        <details class="meal-card group rounded-xl border border-line bg-panel2/40 overflow-hidden open:col-span-full" id="meal-{{ ph.id }}">
+          <summary class="list-none cursor-pointer flex flex-col group-open:flex-row">
+            <div class="relative group-open:w-40 group-open:shrink-0">
+              <img src="/fotos/{{ ph.id }}" class="w-full aspect-square object-cover bg-panel2" loading="lazy" alt="{{ (card.label if card else ph.note) or '' }}">
+              {% if card and card.score is not none %}{{ score_badge(card.score, "absolute top-2 right-2 shadow") }}{% endif %}
+            </div>
+            <div class="p-2 min-w-0">
+              <div class="font-semibold text-sm first-letter:uppercase truncate">{{ (card.label if card and card.label else ph.note) or _("Comida") }}</div>
+              {% if card and (card.kcal or card.protein_g) %}
+              <div class="text-xs text-mute num">{% if card.kcal %}~{{ card.kcal }} kcal{% endif %}{% if card.kcal and card.protein_g %} · {% endif %}{% if card.protein_g %}{{ card.protein_g }} g {{ _("proteína") }}{% endif %}</div>
+              {% elif not card %}<div class="text-xs text-mute">{{ _("Sin análisis") }}</div>{% endif %}
+              <div class="text-xs text-accent mt-1 group-open:hidden">{{ _("ver más") }} ▾</div>
+            </div>
+          </summary>
+          <div class="px-3 pb-3 pt-1 text-sm grid gap-1">
+            {% if card %}{% for k, v in card.lines %}<p>{% if k %}<span class="text-mute">{{ k }}:</span> {% endif %}{{ v }}</p>{% endfor %}{% endif %}
+            <div class="flex flex-wrap items-center gap-2 mt-2 text-xs">
+              <a href="/fotos/{{ ph.id }}" target="_blank" class="btn py-1">🔍 {{ _("Ver foto") }}</a>
+              <form method="post" action="/progreso/fotos/{{ ph.id }}/tipo"><input type="hidden" name="kind" value="body"><button class="btn py-1" title="{{ _("Es del cuerpo: mover a Fotos de progreso") }}">🧍 {{ _("Es del cuerpo") }}</button></form>
+              <form method="post" action="/progreso/fotos/{{ ph.id }}/borrar" onsubmit="return confirm({{ _("¿Borrar esta foto?")|tojson|forceescape }})"><button class="btn py-1 hover:text-bad">✕ {{ _("Borrar") }}</button></form>
+            </div>
+          </div>
+        </details>
+        {% endfor %}
       </div>
-      {{ analyses(items) }}
       {% endfor %}
     {% else %}
     <p class="text-sm text-mute">{{ _("Manda la foto del plato al grupo de WhatsApp con la palabra <b>comida</b> (o almuerzo, desayuno, cena), o súbela arriba como Comida.")|safe }}</p>

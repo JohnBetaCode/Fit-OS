@@ -314,9 +314,18 @@ def progress_page(request: Request, exercise_id: str | None = None, rango: str =
         composition=body.latest_by_kind(db, body.COMPOSITION), **_recomp_ctx(db, rango, today),
         medals=_recent_medals(db, today),
         metric_label=body.metric_label, metric_units=body.METRIC_UNITS, photo_days=photos.by_date(db, "body"),
-        meal_days=photos.by_date(db, "meal"), poses=photos.POSES,
+        meal_days=_meal_days(db), poses=photos.POSES,
         today=local_today(), wearable=_wearable_on(db), sources=_progress_sources(db, rango, today),
     )
+
+
+def _meal_days(db: Session) -> list[tuple]:
+    """Meals by day, newest first: (day, [(photo, its card)], the day's average score)."""
+    out = []
+    for day, items in photos.by_date(db, "meal"):
+        cards = [(ph, photos.meal_card(ph.analysis)) for ph in items]
+        out.append((day, cards, photos.day_score([c for _ph, c in cards])))
+    return out
 
 
 def _progress_sources(db: Session, rango: str, today: date) -> dict[str, list[str]]:

@@ -116,6 +116,13 @@ EN: dict[str, str] = {
     "Comidas": "Meals",
     "Es una comida: mover a Comidas": "It's a meal: move to Meals",
     "Es del cuerpo: mover a Fotos de progreso": "It's a body photo: move to Progress photos",
+    "promedio del día": "day average",
+    "proteína": "protein",
+    "Sin análisis": "No analysis yet",
+    "ver más": "more",
+    "Ver foto": "Open photo",
+    "Es del cuerpo": "It's a body photo",
+    "Borrar": "Delete",
     "Manda la foto del plato al grupo de WhatsApp con la palabra <b>comida</b> (o almuerzo, desayuno, cena), o "
     "súbela arriba como Comida.":
         "Send the photo of the plate to the WhatsApp group with the word <b>meal</b> (or lunch, breakfast, dinner), "

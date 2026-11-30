@@ -169,3 +169,37 @@ def test_photos_cli(world, capsys, tmp_path):
     with session_scope() as db:
         ph = db.get(ProgressPhoto, a)
         assert (ph.pose, ph.analysis) == ("front", "Grasa ~17 %")
+
+
+ANALYSIS = """Nota: 6/10 · desayuno
+Plato: huevos revueltos, pan integral, aguacate.
+Estimado: ~650 kcal · proteína ~32 g · carbohidrato ~30 g · grasa ~45 g.
+Bien: proteína de calidad.
+Mejora: menos aguacate."""
+
+
+def test_meal_card_reads_the_analysis():
+    card = photos.meal_card(ANALYSIS)
+    assert (card.score, card.label, card.kcal, card.protein_g) == (6.0, "desayuno", 650, 32)
+    assert card.lines[0] == ("Plato", "huevos revueltos, pan integral, aguacate.")
+    assert ("Mejora", "menos aguacate.") in card.lines
+    eng = photos.meal_card("Score: 8.5/10 · lunch\nEstimate: ~800 kcal · protein ~55 g")
+    assert (eng.score, eng.label, eng.kcal, eng.protein_g) == (8.5, "lunch", 800, 55)
+    free = photos.meal_card("~70 g proteína, ~900 kcal")  # free text: no score, shown as is
+    assert free.score is None and free.lines == [("", "~70 g proteína, ~900 kcal")]
+    assert photos.meal_card(None) is None
+
+
+def test_meals_show_as_cards_with_score(world):
+    with TestClient(app) as c:
+        c.post("/progreso/fotos", data={"kind": "meal"}, files=[("files", ("b.jpg", JPEG, "image/jpeg"))])
+        c.post("/progreso/fotos", data={"kind": "meal"}, files=[("files", ("c.jpg", JPEG, "image/jpeg"))])
+        with session_scope() as db:
+            a, b = [p.id for p in db.scalars(select(ProgressPhoto).order_by(ProgressPhoto.id))]
+            photos.update(db, db.get(ProgressPhoto, a), analysis=ANALYSIS)
+            photos.update(db, db.get(ProgressPhoto, b), analysis=ANALYSIS.replace("6/10", "8/10"))
+        html = c.get("/progreso").text
+        meals = html[html.index('id="comidas"'):]
+        assert meals.count('class="meal-card') == 2 and "6/10" in meals and "8/10" in meals
+        assert "650 kcal" in meals and "32 g" in meals and "menos aguacate." in meals
+        assert "7/10" in meals  # the day's average
