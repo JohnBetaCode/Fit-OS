@@ -11,6 +11,6 @@ httpx>=0.27,<0.29
 anthropic>=0.116,<1
 mcp>=1.27,<2  # fitos mcp (stdio); its starlette stays within fastapi's range
 pyyaml>=6,<7
-python-dateutil>=2.9,<3
+python-dateutil>=4.0.0,<5
 cryptography>=43,<46
 bcrypt>=4.2,<6
