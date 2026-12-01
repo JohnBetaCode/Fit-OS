@@ -46,3 +46,22 @@ def test_user_can_follow_the_subcommand():
     with pytest.raises(SystemExit) as e:
         cli.main(["mcp", "--user", "nobody"])  # parsed (not "unrecognized arguments"), then: no such account
     assert "nobody" in str(e.value)
+
+
+def test_tool_command_runs_read_tools_only(world, capsys):  # noqa: F811
+    from fitos.cli_domain import _tool
+
+    class Args:
+        name = "get_profile"
+        args = ""
+
+    capsys.readouterr()
+    assert _tool(Args()) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "goal" in out or "profile" in out
+    Args.name, Args.args = "rest_day", '{"date": "2030-01-01"}'
+    assert _tool(Args()) == 2  # changes go through the chats or MCP, not this reader
+    Args.name, Args.args = "nope", ""
+    assert _tool(Args()) == 2
+    Args.name, Args.args = "get_plans", "{bad json"
+    assert _tool(Args()) == 2

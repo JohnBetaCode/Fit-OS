@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 
@@ -100,6 +101,34 @@ def _export(args) -> int:
     return 0
 
 
+def _tool(args) -> int:
+    """`fitos tool NAME [JSON]`: one of the coach's read tools (coach/tools.py) as JSON, e.g. get_rest_summary,
+    get_activities, get_labs, get_wearable_days. Read-only: changes go through the chats or `fitos mcp`."""
+    import json
+
+    from .coach import tools
+    from .core.db import session_scope
+
+    reads = sorted(n for n, k in tools.KINDS.items() if k == "read")
+    if args.name not in reads:
+        print(f"fitos tool: {args.name!r} is not a read tool; one of: {', '.join(reads)}", file=sys.stderr)
+        return 2
+    try:
+        a = json.loads(args.args) if args.args else {}
+    except json.JSONDecodeError as e:
+        print(f"fitos tool: arguments are not JSON ({e})", file=sys.stderr)
+        return 2
+    with session_scope() as db:
+        try:
+            out = tools.run(db, args.name, a, actor="cli")
+        except tools.ToolError as e:
+            print(f"fitos tool: {e}", file=sys.stderr)
+            return 2
+        db.rollback()  # read-only
+    print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+    return 0
+
+
 def _photos_list(args) -> int:
     """`fitos photos list`: the photo library as JSON lines (id, date, kind, pose, note, analysed, file)."""
     import json
@@ -171,6 +200,10 @@ def register(sub) -> None:
     ctx.add_argument("--days", type=int, default=42, help="how many days of sessions (default 42)")
     ctx.add_argument("--date", default="", help="plan for this date (default today)")
     ctx.set_defaults(fn=_context)
+    tl = sub.add_parser("tool", help="one of the coach's read tools, as JSON (get_rest_summary, get_labs...)")
+    tl.add_argument("name")
+    tl.add_argument("args", nargs="?", default="", help="the tool's arguments as a JSON object")
+    tl.set_defaults(fn=_tool)
     show = plan.add_parser("show", help="the plan of a day (default today)")
     show.add_argument("date", nargs="?")
     show.set_defaults(fn=_plan_show)

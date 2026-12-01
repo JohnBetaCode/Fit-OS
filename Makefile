@@ -113,6 +113,13 @@ demo-remote: _remote ## Synthetic demo data on the server (only into an empty DB
 context-remote: _remote ## What a coach needs to plan a day, as JSON: make context-remote U=me [DATE=YYYY-MM-DD]
 	@$(REMOTE_EXEC) fitos context $(if $(DATE),--date $(DATE))'
 
+photos-remote: _remote ## The photo library as JSON lines: make photos-remote U=me [KIND=meal|body]
+	@$(REMOTE_EXEC) fitos photos list $(if $(KIND),--kind $(KIND))'
+
+tool-remote: _remote ## One coach read tool as JSON: make tool-remote U=me T=get_rest_summary [A='{"from":"2026-01-01"}']
+	@[ -n "$(T)" ] || { echo "usage: make tool-remote U=<name> T=<read tool> [A='<json>']"; exit 2; }
+	@$(REMOTE_EXEC) fitos tool $(T) $(if $(A),"$(subst ",\",$(A))")'
+
 catalog-search-remote: _remote ## Exercise ids: make catalog-search-remote U=me Q="remo" [MUSCLE=lats] [PLACE=gym]
 	@$(REMOTE_EXEC) fitos catalog search "$(Q)" $(if $(MUSCLE),--muscle $(MUSCLE)) $(if $(PLACE),--place $(PLACE)) $(if $(EQUIPMENT),--equipment $(EQUIPMENT))'
 

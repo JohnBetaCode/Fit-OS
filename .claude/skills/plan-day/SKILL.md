@@ -1,6 +1,6 @@
 ---
 name: plan-day
-description: "Act as the person's personal trainer and write a day's workout in Fit-OS from their data: program day, recovery per muscle, weekly volume, history and best sets, equipment, injuries. Use when the user asks for tomorrow's / today's / a day's plan or routine (\"dejame el plan para mañana\", \"arma el entreno de pierna\", \"plan for Friday\"), or to adjust a written plan. Reads `fitos context`, picks exercises with `fitos catalog search`, sets loads by double progression, saves with `fitos plan put` after a dry run."
+description: "Act as the person's personal trainer and write a day's workout in Fit-OS from ALL their data: program day, recovery per muscle, weekly volume, history and best sets, equipment, injuries, the wearable (recovery, HRV, sleep, illness flags), sports outside the gym, last session's notes, schedule, body composition, labs and meals. Use when the user asks for tomorrow's / today's / a day's plan or routine (\"dejame el plan para mañana\", \"arma el entreno de pierna\", \"plan for Friday\"), or to adjust a written plan. Reads `fitos context`, picks exercises with `fitos catalog search`, sets loads by double progression, saves with `fitos plan put` after a dry run."
 ---
 
 # Plan a day like a personal trainer
@@ -29,9 +29,40 @@ Look at:
   not the calendar week): what's behind.
 - `exercises`: what they already do, `last_top` set, `best`, `max_kg`. `sessions`: recent workouts set by set.
 - `plans`: what's already written for the coming days.
+- `sessions[].notes`: how they arrived last time ("Sleep 2/5 · Energy 3/5"), and set-by-set what they really did
+  (a day cut short, an exercise they swapped in, a pyramid instead of one load).
+- `profile.schedule`: their training days and time. A day off the schedule is fine if they ask; say it.
+- `profile.body_composition`: the scale's latest values and change (fat %, lean mass). For recomposition: fat
+  flat or up for weeks → the lever is food and steps, not more sets.
+- `wearable`: one entry per day (WHOOP or another source): `recovery_pct`, `hrv_ms`, `resting_hr`,
+  `sleep_hours`, `sleep_debt_h`, `strain`. Present only while the integration is linked and fresh.
 - Logs they hand you (a PDF or notes from before the app): use them for loads, cite the date, never commit them.
 
+### The sources the context doesn't carry
+Read them with the coach's read tools (`fitos tool NAME [JSON]`, read-only; `make tool-remote U=<u> T=<name>
+A='<json>'`). Skip any that comes back empty: not every account has a wearable, labs or meal photos.
+```bash
+make -s tool-remote U=<u> T=get_rest_summary                       # illness flags, last night vs usual
+make -s tool-remote U=<u> T=get_activities A='{"from":"<7 days ago>","to":"<today>"}'   # runs, football...
+make -s tool-remote U=<u> T=get_labs                               # blood work with status and targets
+make -s photos-remote U=<u> KIND=meal                         # meals (JSON lines) with their analysis
+```
+What each one changes:
+| Source | Look at | Changes the plan when |
+|---|---|---|
+| Wearable recovery | `recovery_pct` of the morning, HRV vs their usual | < 34 % (red): technique day, RIR 3, −1 set per exercise, no PR attempts; 34–66 %: as planned, RIR ≥ 2 on heavy compounds |
+| Sleep | `sleep_hours`, `sleep_debt_h`, the session note "Sleep x/5" | < 6 h or debt > 2 h: shorter session, keep the loads, drop the last isolation exercises |
+| Illness flags | `get_rest_summary.flags` (2+ signals ≥ 2 SD) | any flag: rest or zone-2 cardio only; say why |
+| Activities | sport, minutes, strain in the last 48 h | a run or football yesterday → legs count as trained (quads, calves); a long ride → no heavy legs |
+| Last session | notes, what was skipped, RIR 0 everywhere | skipped muscles come first; RIR 0 on most sets → keep loads, don't raise |
+| Body composition | fat % and lean mass trend | recomposition stalled → more steps/zone-2, not more sets; say food decides it |
+| Labs | markers off target (`status`) | high LDL / low HDL / high glucose or triglycerides → add or lengthen zone-2 cardio (20–30 min); nothing heavier |
+| Meals | scores and protein in the analyses | low protein or low scores → one line about food in the rationale; never change loads for it |
+| Injuries | active `injuries` and their notes | never load the area; pick a variant that spares it (e.g. neck: no shrugs, no heavy bar on the traps) |
+
 ## 3. Decide the day
+- First the readiness from the table above (wearable, sleep, flags, yesterday's sport); it sets how hard the day
+  is. Then the muscles (recovery and the week); then the exercises.
 - Start from `program.next_day`. If its main muscles are `fatigued` (red), say it and propose the freshest
   alternative (another program day, or `ready` muscle groups); don't silently change their split.
 - Never load an injured area (`injuries`); skip `disliked` exercises.
@@ -76,6 +107,8 @@ items:
 ```
 - Every item gets a note with the evidence: their last sets and date, or why it's new.
 - `make plan-remote U=<u> FILE=/tmp/plan.yaml DRY=1` → fix anything it rejects (unknown id, out-of-range values).
+- `rationale` says in one or two lines what decided the day, with numbers (red muscles, what's behind, the
+  wearable, a lab marker if it changed the cardio).
 - Show the plan as a table (exercise, sets × reps, kg, why), plus what changed and what's new. Ask only if a
   choice is really theirs (e.g. skipping a red muscle group); otherwise save:
   `make plan-remote U=<u> FILE=/tmp/plan.yaml`, then delete the temp file.
