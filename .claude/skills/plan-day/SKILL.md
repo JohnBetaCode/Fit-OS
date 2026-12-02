@@ -22,7 +22,8 @@ tracked files, commits or issues; temp files go in /tmp or `deploy/local/` (giti
 make -s context-remote U=<u> DATE=<YYYY-MM-DD> > /tmp/fitos-context.json   # JSON, read it; don't paste it whole
 ```
 Look at:
-- `profile`: goal, experience, `session_minutes`, active `injuries`, `disliked_exercise_ids`, coach notes.
+- `profile`: goal, experience, `session_minutes`, active `injuries`, `disliked_exercise_ids`, and `coach_notes`:
+  their standing rules for plans (how many exercises, sets, what to avoid). They win over the defaults below.
 - `program.next_day` and its `slots` (muscle/pattern, sets, rep range): the default focus for the day.
 - `recovery`: status per muscle (`fatigued` red, `recovering` orange, `ready` green) and `ready_in_h`.
 - `week.hard_sets_by_muscle` vs `week.target_hard_sets`: hard sets in the last 7 days (a window that moves daily,
@@ -69,7 +70,9 @@ What each one changes:
 - Volume: 3–4 hard sets per exercise, ~10–20 hard sets per muscle per week. Favor muscles behind the weekly
   target; don't pile on a muscle already over it.
 - Time: fit `session_minutes`. Rough cost: 5–8 min per exercise of 3–4 sets with rest, plus the warm-up/cardio
-  they usually do. Usually 6–9 exercises.
+  they usually do. Usually 6–9 exercises. When `coach_notes` ask for more (e.g. "always 10, most important
+  first"), write that many ordered by priority, mark the ones past what fits as optional in their note, and
+  say in the rationale where the core ends. Keep optional ones light on muscles already near the weekly cap.
 - Order: cardio warm-up if they do it, then compounds (heaviest first), then isolation, abs/core last.
 
 ## 4. Pick the exercises
