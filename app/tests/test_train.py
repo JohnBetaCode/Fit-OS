@@ -412,3 +412,28 @@ def test_next_sets_take_the_last_logged_set_as_preset(db, world):
     nxt = live[live.index("Anotar serie 2") - 1500:live.index("Anotar serie 2")]
     assert 'name="weight_kg"' in nxt and 'value="59"' in nxt and re.search(r'name="reps"[^>]*value="12"', nxt)
     assert re.search(r'<option value="3"\s+selected', nxt)
+
+
+def test_each_card_shows_your_best_set_besides_the_previous_one(db, world):
+    from datetime import timedelta
+
+    from fitos.wa.parser import SetEntry
+
+    setup = assist.Setup(on=DAY, equipment_profile_id=world["gym"], focus="groups", groups=["chest"], count=2)
+    first = assist.build(db, setup)
+    ex = first.items[0].exercise_id
+    ws = tr.start_session(db, first, source="web")
+    # the heavy triple is the best (highest estimated 1RM), not the set with most reps or the latest one
+    tr.log_sets(db, ws, first.items[0], [SetEntry(reps=12, weight_kg=50, rir=2), SetEntry(reps=3, weight_kg=90, rir=1),
+                                         SetEntry(reps=8, weight_kg=60, rir=2)])
+    tr.finish_session(db, ws)
+    second = assist.build(db, assist.Setup(on=DAY + timedelta(days=2), equipment_profile_id=world["gym"],
+                                           focus="groups", groups=["chest"], count=2))
+    if second.items[0].exercise_id != ex:
+        assist.add(db, second, exercise_id=ex)
+    tr.start_session(db, second, source="web")
+    db.commit()
+    with TestClient(app) as c:
+        live = c.get("/entreno").text
+    assert live.count('class="best-set') >= 1
+    assert "🏆 Tu mejor: 90 kg × 3 reps (18/11)" in live

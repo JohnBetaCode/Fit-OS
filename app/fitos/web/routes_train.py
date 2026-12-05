@@ -80,6 +80,16 @@ def _previous_sets(db: Session, ex_id: str) -> list[WorkoutSet]:
     return [st for st in db.get(WorkoutSession, sid).sets if st.exercise_id == ex_id and not st.is_warmup]
 
 
+def _best_set(db: Session, ex_id: str) -> WorkoutSet | None:
+    """Your best set of that exercise in finished workouts: highest estimated 1RM, or most reps without load."""
+    return db.scalar(select(WorkoutSet).join(WorkoutSession, WorkoutSet.session_id == WorkoutSession.id)
+                     .where(WorkoutSet.exercise_id == ex_id, WorkoutSession.state == "completed",
+                            WorkoutSet.is_warmup.is_not(True), WorkoutSet.reps.is_not(None))
+                     .order_by(WorkoutSet.e1rm_kg.desc().nulls_last(), WorkoutSet.weight_kg.desc().nulls_last(),
+                               WorkoutSet.reps.desc(), WorkoutSession.date.desc())
+                     .limit(1))
+
+
 def _rest_seconds(db: Session, item: PlannedItem) -> int:
     key = "rest_seconds_compound" if item.exercise.mechanic == "compound" else "rest_seconds_isolation"
     return int(prefs.get(db, key) or 90)
@@ -106,6 +116,7 @@ def train(request: Request, plan: int | None = None, nuevo: int = 0, descanso: i
             left = 0 if it.status in ("skipped", "done") else max(0, (1 if timed else it.sets) - len(done))
             rows.append({"it": it, "sets": done, "current": current is not None and it.id == current.id,
                          "timed": timed, "prev": prev, "left": left,
+                         "best": None if timed else _best_set(db, it.exercise_id),
                          "prefill": done[-1] if done else (prev[0] if prev else None)})
         # in progress (sets, still open) first, then what's left untouched, finished ones at the end
         rows.sort(key=lambda r: (r["it"].status in ("done", "skipped"), not r["sets"]))

@@ -164,6 +164,7 @@
         <div class="min-w-0 flex-1">
           <div class="font-semibold">{% if it.status == "skipped" %}⏭️ {% elif it.status == "done" or (r.left == 0 and r.sets) %}✅ {% endif %}{{ it.exercise.display_name }}</div>
           <div class="text-xs text-mute num">{% if r.timed %}{{ rep_range(it) }}{% else %}{{ _("Meta:") }} {{ it.sets }} × {{ rep_range(it) }}{% set wt = w(it.target_weight_kg, it.exercise) %}{% if wt %} · {{ wt }}{% endif %} · RIR {{ it.target_rir }}{% endif %}</div>
+          {% if r.best %}{% set b = r.best %}<div class="best-set text-xs text-mute num">🏆 {{ _("Tu mejor:") }} {% if b.weight_kg %}{{ b.weight_kg|kg }} kg × {% endif %}{{ b.reps }} {{ _("reps") }} ({{ b.session.date.strftime("%d/%m") }})</div>{% endif %}
           {% if it.target_note %}<div class="text-xs text-mute mt-0.5">💡 {{ it.target_note }}</div>{% endif %}
         </div>
         {% if not closed or not r.sets %}
