@@ -178,7 +178,8 @@ async def handle_media(msg_id: int, caption: str, media: dict, wa_id: str | None
         base = get_settings().portal_base_url.rstrip("/")
         text = (_("🍽️ Comida guardada ({n} este mes).", n=n) if kind == "meal"
                 else _("📸 Foto de progreso guardada ({n} este mes).", n=n))
-        enqueue_text(db, text + (f" {base}/progreso#{'comidas' if kind == 'meal' else 'fotos'}" if base else ""),
+        place = "nutricion#comidas" if kind == "meal" else "progreso#fotos"
+        enqueue_text(db, text + (f" {base}/{place}" if base else ""),
                      handler="photo")
     return "photo"
 

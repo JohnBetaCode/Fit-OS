@@ -76,6 +76,20 @@ async def test_photo_over_whatsapp(world, fake_wa):
         assert f.read_bytes() == JPEG and (f.stat().st_mode & 0o777) == 0o600
 
 
+async def test_meal_saved_over_whatsapp_links_to_nutrition(world, fake_wa, monkeypatch):
+    from fitos.core.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "portal_base_url", "https://fit.example")
+    fake_wa.files["http://localhost:3000/api/files/default/M1.jpeg"] = (JPEG, "image/jpeg")
+    media = {"url": "http://localhost:3000/api/files/default/M1.jpeg", "mimetype": "image/jpeg"}
+    await handle_incoming(await _incoming(body="almuerzo", kind="media", media=media, wa_id="M1"))
+    await handle_incoming(await _incoming(body="", kind="media", media=media, wa_id="M2"))
+    await outbox.drain_once()
+    meal, body_photo = [s.text for s in fake_wa.sent]
+    assert meal.endswith("https://fit.example/nutricion#comidas")
+    assert body_photo.endswith("https://fit.example/progreso#fotos")
+
+
 async def test_photo_without_download(world, fake_wa):
     await handle_incoming(await _incoming(body="", kind="media", media={"url": None}, wa_id="X1"))
     await outbox.drain_once()
@@ -120,7 +134,7 @@ def test_library_kinds_and_analysis(world):
         with session_scope() as db:
             body_id, meal_id = [p.id for p in db.scalars(select(ProgressPhoto).order_by(ProgressPhoto.id))]
             photos.update(db, db.get(ProgressPhoto, meal_id), analysis="~70 g proteína, ~900 kcal")
-        html = c.get("/progreso").text
+        html = c.get("/nutricion").text
         assert 'id="comidas"' in html and "~70 g proteína, ~900 kcal" in html
         assert c.post(f"/progreso/fotos/{body_id}/tipo", data={"kind": "meal"}).status_code == 200
         assert c.post(f"/progreso/fotos/{body_id}/tipo", data={"kind": "drink"}).status_code == 400
@@ -208,11 +222,28 @@ def test_meals_show_as_cards_with_score(world):
             a, b = [p.id for p in db.scalars(select(ProgressPhoto).order_by(ProgressPhoto.id))]
             photos.update(db, db.get(ProgressPhoto, a), analysis=ANALYSIS)
             photos.update(db, db.get(ProgressPhoto, b), analysis=ANALYSIS.replace("6/10", "8/10"))
-        html = c.get("/progreso").text
+        html = c.get("/nutricion").text
         meals = html[html.index('id="comidas"'):]
         assert meals.count('class="meal-card') == 2 and "6/10" in meals and "8/10" in meals
         assert "650 kcal" in meals and "32 g" in meals and "menos aguacate." in meals
         assert "7/10" in meals  # the day's average
+
+
+def test_meal_photo_actions_return_to_nutrition(world):
+    with TestClient(app) as c:
+        up = c.post("/progreso/fotos", data={"kind": "meal"}, files=[("files", ("b.jpg", JPEG, "image/jpeg"))],
+                    follow_redirects=False)
+        assert up.headers["location"] == "/nutricion#comidas"
+        body_up = c.post("/progreso/fotos", files=[("files", ("a.jpg", JPEG, "image/jpeg"))], follow_redirects=False)
+        assert body_up.headers["location"] == "/progreso#fotos"
+        with session_scope() as db:
+            meal_id, body_id = [p.id for p in db.scalars(select(ProgressPhoto).order_by(ProgressPhoto.id))]
+        moved = c.post(f"/progreso/fotos/{body_id}/tipo", data={"kind": "meal"}, follow_redirects=False)
+        assert moved.headers["location"] == "/nutricion#comidas"
+        gone = c.post(f"/progreso/fotos/{meal_id}/borrar", follow_redirects=False)
+        assert gone.headers["location"] == "/nutricion#comidas"
+        html = c.get("/progreso").text
+        assert 'id="comidas-link"' in html and 'href="/nutricion#comidas"' in html and 'class="meal-card' not in html
 
 
 def test_body_photos_are_a_timeline_hidden_until_opened(world):
@@ -225,7 +256,7 @@ def test_body_photos_are_a_timeline_hidden_until_opened(world):
             ph = db.scalars(select(ProgressPhoto).where(ProgressPhoto.taken_on == date(2026, 11, 15))).first()
             photos.update(db, ph, pose="front")
         html = c.get("/progreso").text
-        section = html[html.index('id="fotos"'):html.index('id="comidas"')]
+        section = html[html.index('id="fotos"'):html.index('id="comidas-link"')]
         assert section.count('class="photo-day') == 2 and "2 fotos" in section and "Frente" in section
         # nothing of the body is on screen until a day (or the comparison) is opened
         assert "/fotos/" not in section.split("<details", 1)[0]

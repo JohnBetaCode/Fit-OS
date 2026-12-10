@@ -713,7 +713,7 @@ With a wearable connected, readiness uses its recovery instead of the heuristic 
 
 ## 12. Dashboard
 
-Nine tabs; on mobile, a bottom bar with Today · Workouts · Progress · Labs · More. (The UI labels are Spanish: Hoy, Entrenos, Progreso, Ejercicios, Exámenes, Coach, Perfil, Integraciones, Ajustes.)
+Twelve tabs (plus Users for admins); on mobile, a bottom bar with Today · Train · Week · Progress · More. (The UI labels are Spanish: Hoy, Entrenar, Semana, Entrenos, Progreso, Nutrición, Ejercicios, Exámenes, Coach, Perfil, Integraciones, Ajustes.) Nutrition: `docs/superpowers/specs/2026-12-10-nutrition-tab-design.md`.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────────────┐

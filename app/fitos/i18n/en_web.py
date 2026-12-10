@@ -127,9 +127,45 @@ EN: dict[str, str] = {
     "Es del cuerpo": "It's a body photo",
     "Borrar": "Delete",
     "Manda la foto del plato al grupo de WhatsApp con la palabra <b>comida</b> (o almuerzo, desayuno, cena), o "
-    "súbela arriba como Comida.":
+    "súbela aquí.":
         "Send the photo of the plate to the WhatsApp group with the word <b>meal</b> (or lunch, breakfast, dinner), "
-        "or upload it above as Meal.",
+        "or upload it here.",
+    "carbohidratos": "carbs",
+    "grasa": "fat",
+    # ── Nutrition tab ──
+    "Tus metas del día": "Your daily targets",
+    "Subir fotos": "Upload photos",
+    "Carbohidratos": "Carbs",
+    "1 comida": "1 meal",
+    "{n} comidas": "{n} meals",
+    "Incompleto": "Incomplete",
+    "Prot.": "Prot.",
+    "Carb.": "Carbs",
+    "Gasto: {kcal} kcal al día, promedio de tu reloj ({n} días).":
+        "Expenditure: {kcal} kcal a day, your wearable's average ({n} days).",
+    "Gasto: {kcal} kcal al día, metabolismo basal de tu báscula × actividad.":
+        "Expenditure: {kcal} kcal a day, your scale's basal metabolism × activity.",
+    "Gasto: {kcal} kcal al día, fórmula con peso, estatura y edad × actividad.":
+        "Expenditure: {kcal} kcal a day, a formula with weight, height and age × activity.",
+    "Meta: {goal}. Proteína {gkg} g por kilo de tu peso ({kg} kg, {day}), grasa 0.9 g por kilo y carbohidratos el "
+    "resto: unos {meal} g de proteína por comida.":
+        "Goal: {goal}. Protein {gkg} g per kilo of your weight ({kg} kg, {day}), fat 0.9 g per kilo and carbs the "
+        "rest: about {meal} g of protein per meal.",
+    "Registra tu peso (y conecta un reloj en Integraciones, o completa estatura y fecha de nacimiento en tu Perfil) "
+    "para calcular tus metas.":
+        "Log your weight (and connect a wearable in Integrations, or fill in height and birth date in your Profile) "
+        "to work out your targets.",
+    "Menos de {n} comidas con estimado: no es todo lo que comiste.":
+        "Fewer than {n} meals with an estimate: not everything you ate.",
+    "Promedio de {n} días completos: {kcal} kcal · {p} g proteína · {c} g carbohidratos · {f} g grasa.":
+        "Average of {n} complete days: {kcal} kcal · {p} g protein · {c} g carbs · {f} g fat.",
+    "Manda al menos {n} comidas en un día para ver promedios: un día con menos no muestra lo que de verdad comiste.":
+        "Send at least {n} meals in a day to see averages: a day with fewer doesn't show what you really ate.",
+    "Proteína por comida: {got} g de {goal} g.": "Protein per meal: {got} g of {goal} g.",
+    "Proteína por comida: {got} g.": "Protein per meal: {got} g.",
+    "Los números salen del estimado de cada foto (±20–30%): mira la tendencia, no el número exacto de un día.":
+        "The numbers come from each photo's estimate (±20–30%): watch the trend, not one day's exact number.",
+    "Tus comidas y macros están en Nutrición": "Your meals and macros are in Nutrition",
     "Manda una foto al grupo de WhatsApp sin texto (o con <b>progreso</b>), o súbela aquí. Misma luz, misma pose y "
     "misma hora para poder comparar.":
         "Send a photo to the WhatsApp group with no caption (or with <b>progress</b>), or upload it here. Same light, "

@@ -98,7 +98,7 @@ def targets(db: Session, on: date) -> Targets | None:
         return None
     kcal, src, n = tdee
     goal = body.get_profile(db).primary_goal or "recomp"
-    return Targets(**compute_targets(weight.value, goal, kcal), tdee=_round_to(kcal, 10), tdee_source=src,
+    return Targets(**compute_targets(weight.value, goal, kcal), tdee=_round_to(kcal, 50), tdee_source=src,
                    tdee_days=n, weight_kg=weight.value, weight_on=weight.measured_on, goal=goal)
 
 

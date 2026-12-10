@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 import pytest
+from fastapi.testclient import TestClient
 
 from fitos.body import nutrition, photos
 from fitos.body import service as body
@@ -14,6 +15,7 @@ from fitos.core.models import BodyMetric
 from fitos.core.settings import get_settings
 from fitos.core.timeutil import local_today
 from fitos.integrations import common, whoop
+from fitos.main import app
 
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 2000
 
@@ -143,3 +145,56 @@ def test_week_without_complete_days(db):
     w = nutrition.week(db, on)
     assert w["complete"] == 0 and w["avg"] is None and w["protein_per_meal"] == pytest.approx(20.0)
     assert nutrition.week(db, on - timedelta(days=30))["protein_per_meal"] is None
+
+
+def test_nutrition_page_shows_targets_today_and_meals(db, vault):
+    on = local_today()
+    _person(db, on)
+    body.get_profile(db).onboarded = True
+    _wearable(db, on, {on - timedelta(days=i): 2400 for i in range(1, 7)})
+    _meal(db, on, _est(650, 32, 45, 38))
+    db.commit()
+    with TestClient(app) as c:
+        html = c.get("/nutricion").text
+    assert 'id="metas"' in html and "2400 kcal" in html and "160 g" in html
+    assert "6 días" in html  # where the expenditure comes from
+    assert 'id="hoy"' in html and "1 comida" in html and "Incompleto" in html
+    assert 'id="semana"' in html and 'id="comidas"' in html and 'class="meal-card' in html
+    assert "45 g" in html and "38 g" in html  # the card shows carbs and fat
+
+
+def test_nutrition_page_without_data_explains_how(db):
+    on = local_today()
+    body.ensure_defaults(db).onboarded = True
+    _meal(db, on, _est(650, 32, 45, 38))
+    db.commit()
+    with TestClient(app) as c:
+        r = c.get("/nutricion")
+    assert r.status_code == 200 and "Registra tu peso" in r.text and 'id="metas"' not in r.text
+    assert 'class="meal-card' in r.text
+
+
+def test_nutrition_tab_in_nav_and_more(db):
+    body.ensure_defaults(db).onboarded = True
+    db.commit()
+    with TestClient(app) as c:
+        assert 'href="/nutricion"' in c.get("/").text
+        assert 'href="/nutricion"' in c.get("/mas").text
+
+
+def test_expenditure_is_rounded_like_the_kcal_target(db, vault):
+    on = local_today()
+    _person(db, on)
+    _wearable(db, on, {on - timedelta(days=i): 2410 for i in range(1, 7)})
+    t = nutrition.targets(db, on)
+    assert (t.tdee, t.kcal) == (2400, 2400)  # "expenditure 2410" next to a 2400 target reads like a mistake
+
+
+def test_meal_upload_button_says_upload_in_english(db):
+    body.ensure_defaults(db).onboarded = True
+    prefs.set_(db, "language", "en")
+    db.commit()
+    with TestClient(app) as c:
+        for page in ("/nutricion", "/progreso"):
+            html = c.get(page).text
+            assert "Upload photos" in html and "Move up" not in html, page

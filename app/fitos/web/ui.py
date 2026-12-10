@@ -21,23 +21,24 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 def tab_labels() -> dict[str, str]:
     """Tab names in the current language (built per request: the language can change at runtime)."""
     return {
-        "hoy": _("Hoy"), "entrenar": _("Entrenar"), "semana": _("Semana"), "entrenos": _("Entrenos"), "progreso": _("Progreso"), "ejercicios": _("Ejercicios"),
+        "hoy": _("Hoy"), "entrenar": _("Entrenar"), "semana": _("Semana"), "entrenos": _("Entrenos"), "progreso": _("Progreso"), "nutricion": _("Nutrición"), "ejercicios": _("Ejercicios"),
         "examenes": _("Exámenes"), "coach": _("Coach"), "perfil": _("Perfil"),
         "integraciones": _("Integraciones"), "ajustes": _("Ajustes"), "mas": _("Más"), "usuarios": _("Usuarios"),
     }
 
 
 TAB_HREFS = [
-    ("hoy", "/"), ("entrenar", "/entreno"), ("semana", "/semana"), ("entrenos", "/entrenos"), ("progreso", "/progreso"), ("ejercicios", "/ejercicios"),
+    ("hoy", "/"), ("entrenar", "/entreno"), ("semana", "/semana"), ("entrenos", "/entrenos"), ("progreso", "/progreso"), ("nutricion", "/nutricion"),
+    ("ejercicios", "/ejercicios"),
     ("examenes", "/examenes"), ("coach", "/coach"), ("perfil", "/perfil"), ("integraciones", "/integraciones"),
     ("ajustes", "/ajustes"),
 ]
 MOBILE_TAB_HREFS = [("hoy", "/", "🏠"), ("entrenar", "/entreno", "💪"), ("semana", "/semana", "🗓️"),
                     ("progreso", "/progreso", "📈"), ("mas", "/mas", "☰")]
 # Emoji per tab for the More list (the mobile bar has its own in MOBILE_TAB_HREFS)
-TAB_ICONS = {"hoy": "🏠", "entrenar": "💪", "semana": "🗓️", "entrenos": "🏋️", "progreso": "📈", "ejercicios": "📚",
+TAB_ICONS = {"hoy": "🏠", "entrenar": "💪", "semana": "🗓️", "entrenos": "🏋️", "progreso": "📈", "nutricion": "🥗", "ejercicios": "📚",
              "examenes": "🩸", "coach": "🧠", "perfil": "👤", "integraciones": "🔌", "ajustes": "⚙️", "usuarios": "👥"}
-MORE_KEYS = {"entrenos", "examenes", "ejercicios", "coach", "perfil", "integraciones", "ajustes", "mas", "usuarios"}
+MORE_KEYS = {"entrenos", "nutricion", "examenes", "ejercicios", "coach", "perfil", "integraciones", "ajustes", "mas", "usuarios"}
 
 
 def fmt_kg(v: float | None) -> str:

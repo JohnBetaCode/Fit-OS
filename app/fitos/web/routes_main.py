@@ -314,18 +314,9 @@ def progress_page(request: Request, exercise_id: str | None = None, rango: str =
         composition=body.latest_by_kind(db, body.COMPOSITION), **_recomp_ctx(db, rango, today),
         medals=_recent_medals(db, today),
         metric_label=body.metric_label, metric_units=body.METRIC_UNITS, photo_days=photos.by_date(db, "body"),
-        meal_days=_meal_days(db), poses=photos.POSES,
+        poses=photos.POSES,
         today=local_today(), wearable=_wearable_on(db), sources=_progress_sources(db, rango, today),
     )
-
-
-def _meal_days(db: Session) -> list[tuple]:
-    """Meals by day, newest first: (day, [(photo, its card)], the day's average score)."""
-    out = []
-    for day, items in photos.by_date(db, "meal"):
-        cards = [(ph, photos.meal_card(ph.analysis)) for ph in items]
-        out.append((day, cards, photos.day_score([c for _ph, c in cards])))
-    return out
 
 
 def _progress_sources(db: Session, rango: str, today: date) -> dict[str, list[str]]:
@@ -509,11 +500,12 @@ async def upload_photos(files: list[UploadFile] = File(...), taken_on: str = For
             photos.save(db, data, f.content_type or "", taken_on=on, note=note, kind=kind)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-    return RedirectResponse(f"/progreso#{_photo_anchor(kind)}", status_code=303)
+    return RedirectResponse(_photo_place(kind), status_code=303)
 
 
-def _photo_anchor(kind: str) -> str:
-    return "comidas" if kind == "meal" else "fotos"
+def _photo_place(kind: str) -> str:
+    """Where a photo lives: meals on Nutrition, body photos on Progress."""
+    return "/nutricion#comidas" if kind == "meal" else "/progreso#fotos"
 
 
 @router.post("/progreso/fotos/{photo_id}/tipo")
@@ -527,7 +519,7 @@ def set_photo_kind(photo_id: int, kind: str = Form(...), pose: str | None = Form
         photos.update(db, ph, kind=kind, pose=pose)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
-    return RedirectResponse(f"/progreso#{_photo_anchor(ph.kind)}", status_code=303)
+    return RedirectResponse(_photo_place(ph.kind), status_code=303)
 
 
 @router.get("/fotos/{photo_id}")
@@ -546,9 +538,9 @@ def delete_photo(photo_id: int, db: Session = Depends(get_db)):
     ph = db.get(ProgressPhoto, photo_id)
     if ph is None:
         raise HTTPException(404)
-    anchor = _photo_anchor(ph.kind)
+    place = _photo_place(ph.kind)
     photos.delete(db, ph)
-    return RedirectResponse(f"/progreso#{anchor}", status_code=303)
+    return RedirectResponse(place, status_code=303)
 
 
 @router.post("/progreso/peso")

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block content %}
+{% macro meals_label(n) %}{% if n == 1 %}{{ _("1 comida") }}{% else %}{{ _("{n} comidas", n=n) }}{% endif %}{% endmacro %}
+<div class="grid gap-4 md:grid-cols-2">
+  {% if targets %}
+  <section id="metas" class="card md:col-span-2">
+    <div class="h2">{{ _("Tus metas del día") }}</div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {% for label, value, unit in [(_("Calorías"), targets.kcal, "kcal"), (_("Proteína"), targets.protein_g, "g"),
+                                    (_("Carbohidratos"), targets.carbs_g, "g"), (_("Grasa"), targets.fat_g, "g")] %}
+      <div class="rounded-xl bg-panel2/60 p-3">
+        <div class="text-xs text-mute">{{ label }}</div>
+        <div class="text-2xl font-bold num">{{ value }} {{ unit }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="text-xs text-mute mt-3 grid gap-1">
+      <p>{% if targets.tdee_source == "wearable" %}{{ _("Gasto: {kcal} kcal al día, promedio de tu reloj ({n} días).", kcal=targets.tdee, n=targets.tdee_days) }}
+        {% elif targets.tdee_source == "scale_bmr" %}{{ _("Gasto: {kcal} kcal al día, metabolismo basal de tu báscula × actividad.", kcal=targets.tdee) }}
+        {% else %}{{ _("Gasto: {kcal} kcal al día, fórmula con peso, estatura y edad × actividad.", kcal=targets.tdee) }}{% endif %}</p>
+      <p>{{ _("Meta: {goal}. Proteína {gkg} g por kilo de tu peso ({kg} kg, {day}), grasa 0.9 g por kilo y carbohidratos el resto: unos {meal} g de proteína por comida.", goal=goal_label, gkg=protein_per_kg, kg=targets.weight_kg|kg, day=fmt_date(targets.weight_on), meal=targets.protein_per_meal_g) }}</p>
+    </div>
+  </section>
+  {% else %}
+  <section class="card md:col-span-2">
+    <div class="h2">{{ _("Tus metas del día") }}</div>
+    <p class="text-sm text-mute">{{ _("Registra tu peso (y conecta un reloj en Integraciones, o completa estatura y fecha de nacimiento en tu Perfil) para calcular tus metas.") }}</p>
+  </section>
+  {% endif %}
+
+  <section id="hoy" class="card">
+    <div class="flex flex-wrap items-center gap-2 mb-3">
+      <div class="h2 mb-0">{{ _("Hoy") }}</div>
+      <span class="text-xs text-mute">{{ meals_label(intake.meals) }}</span>
+      {% if not intake.complete %}<span class="chip" title="{{ _("Menos de {n} comidas con estimado: no es todo lo que comiste.", n=complete_meals) }}">{{ _("Incompleto") }}</span>{% endif %}
+    </div>
+    {% set rows = [(_("Calorías"), intake.kcal, targets.kcal if targets else none, "kcal"),
+                   (_("Proteína"), intake.protein_g, targets.protein_g if targets else none, "g"),
+                   (_("Carbohidratos"), intake.carbs_g, targets.carbs_g if targets else none, "g"),
+                   (_("Grasa"), intake.fat_g, targets.fat_g if targets else none, "g")] %}
+    <div class="grid gap-3">
+      {% for label, got, goal, unit in rows %}
+      <div>
+        <div class="flex justify-between text-sm"><span>{{ label }}</span>
+          <span class="num">{{ got }}{% if goal %} / {{ goal }}{% endif %} {{ unit }}</span></div>
+        {% if goal %}<div class="h-2 mt-1 rounded-full bg-panel2"><div class="h-2 rounded-full bg-accent" style="width: {{ [100, (got / goal * 100)|round|int]|min }}%"></div></div>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section id="semana" class="card">
+    <div class="h2">{{ _("Últimos 7 días") }}</div>
+    <table class="tbl">
+      <thead><tr><th>{{ _("Día") }}</th><th>{{ _("Comidas") }}</th><th>kcal</th><th>{{ _("Prot.") }}</th><th>{{ _("Carb.") }}</th><th>{{ _("Grasa") }}</th></tr></thead>
+      <tbody>
+        {% for d in week.days %}
+        <tr class="{% if not d.complete %}text-mute{% endif %}">
+          <td class="capitalize whitespace-nowrap">{{ fmt_date(d.day) }}</td>
+          <td class="num">{{ d.meals or "—" }}</td>
+          {% if d.meals %}<td class="num">{{ d.kcal }}</td><td class="num">{{ d.protein_g }}</td><td class="num">{{ d.carbs_g }}</td><td class="num">{{ d.fat_g }}</td>
+          {% else %}<td colspan="4"></td>{% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="text-sm mt-3 grid gap-1">
+      {% if week.avg %}
+      <p>{{ _("Promedio de {n} días completos: {kcal} kcal · {p} g proteína · {c} g carbohidratos · {f} g grasa.", n=week.complete, kcal=week.avg.kcal, p=week.avg.protein_g, c=week.avg.carbs_g, f=week.avg.fat_g) }}</p>
+      {% else %}
+      <p class="text-mute">{{ _("Manda al menos {n} comidas en un día para ver promedios: un día con menos no muestra lo que de verdad comiste.", n=complete_meals) }}</p>
+      {% endif %}
+      {% if week.protein_per_meal is not none %}
+      <p>{% if targets %}{{ _("Proteína por comida: {got} g de {goal} g.", got=week.protein_per_meal|round|int, goal=targets.protein_per_meal_g) }}{% else %}{{ _("Proteína por comida: {got} g.", got=week.protein_per_meal|round|int) }}{% endif %}</p>
+      {% endif %}
+      <p class="text-xs text-mute">{{ _("Los números salen del estimado de cada foto (±20–30%): mira la tendencia, no el número exacto de un día.") }}</p>
+    </div>
+  </section>
+
+  {% include "_meals.html" %}
+</div>
+{% endblock %}
