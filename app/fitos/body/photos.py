@@ -115,7 +115,7 @@ def by_date(db: Session, kind: str | None = None) -> list[tuple[date, list[Progr
 
 
 # A meal's analysis, as the coach writes it (CLI `fitos photos set --analysis`): a first line with the score, then
-# "Key: text" lines. "Nota: 6/10 · desayuno" / "Score: 8/10 · lunch"; "Estimado:" / "Estimate:" carries kcal
+# "Key: text" lines. "Nota: 6/10 · desayuno" / "Score: 8/10 · lunch"; "Estimado:" / "Estimate:" carries kcal,
 # protein, carbs and fat. Free text without a score still shows, as one line.
 _SCORE = re.compile(r"^\s*(?:nota|score|calificaci[oó]n)\s*:\s*(\d+(?:[.,]\d+)?)\s*/\s*10\s*(?:[·\-–:]\s*(.+))?$", re.I)
 _KCAL = re.compile(r"(\d+)\s*kcal", re.I)

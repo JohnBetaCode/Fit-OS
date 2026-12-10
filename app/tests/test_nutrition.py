@@ -1,0 +1,145 @@
+"""Nutrition: targets from the person's own data (wearable expenditure, scale BMR or a formula) and the day's intake
+summed from meal-photo estimates. All values are synthetic."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+
+import pytest
+
+from fitos.body import nutrition, photos
+from fitos.body import service as body
+from fitos.core import prefs
+from fitos.core.models import BodyMetric
+from fitos.core.settings import get_settings
+from fitos.core.timeutil import local_today
+from fitos.integrations import common, whoop
+
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 2000
+
+
+@pytest.fixture
+def vault(monkeypatch, tmp_path):
+    s = get_settings()
+    monkeypatch.setattr(s, "data_dir", tmp_path)
+    monkeypatch.setattr(s, "secrets_key", "k" * 40)
+
+
+def _wearable(db, on: date, kcal_by_day: dict[date, float]) -> None:
+    """An active WHOOP with `day_kcal` on the given days."""
+    common.vault_write(whoop.VAULT, {"access_token": "a", "refresh_token": "r", "expires_at": 0})
+    prefs.set_(db, whoop.STATUS_PREF, {"latest": on.isoformat(), "last_error": None})
+    db.add_all([BodyMetric(kind="day_kcal", value=v, measured_on=d, source="whoop") for d, v in kcal_by_day.items()])
+    db.flush()
+
+
+def _person(db, on: date, weight: float = 80.0, **kw) -> None:
+    prof = body.ensure_defaults(db)
+    prof.primary_goal = kw.get("goal", "recomp")
+    prof.sex = kw.get("sex", "male")
+    prof.height_cm = kw.get("height_cm")
+    prof.birth_date = kw.get("birth_date")
+    prof.days_per_week = kw.get("days_per_week", 4)
+    db.add(BodyMetric(kind="weight_kg", value=weight, measured_on=on - timedelta(days=1), source="manual"))
+    db.flush()
+
+
+def _meal(db, on: date, analysis: str | None, kind: str = "meal") -> None:
+    ph = photos.save(db, JPEG, "image/jpeg", taken_on=on, kind=kind)
+    if analysis is not None:
+        photos.update(db, ph, analysis=analysis)
+
+
+def _est(kcal: int, p: int, c: int, f: int) -> str:
+    return f"Nota: 7/10 · comida\nEstimado: ~{kcal} kcal · proteína ~{p} g · carbohidrato ~{c} g · grasa ~{f} g."
+
+
+def test_targets_by_goal():
+    assert nutrition.compute_targets(80, "recomp", 2400) == {
+        "kcal": 2400, "protein_g": 160, "carbs_g": 280, "fat_g": 70, "protein_per_meal_g": 40}
+    assert nutrition.compute_targets(80, "fat_loss", 2400) == {
+        "kcal": 1900, "protein_g": 175, "carbs_g": 140, "fat_g": 70, "protein_per_meal_g": 45}
+    # fat never below 20% of kcal
+    assert nutrition.compute_targets(50, "hypertrophy", 3000)["fat_g"] == 75
+    # an unknown goal is treated as recomposition
+    assert nutrition.compute_targets(80, "???", 2400) == nutrition.compute_targets(80, "recomp", 2400)
+
+
+def test_bmr_and_activity():
+    assert nutrition.mifflin_bmr(80, 180, 30, "male") == 1780
+    assert nutrition.mifflin_bmr(60, 165, 30, "female") == pytest.approx(1320.25)
+    assert [nutrition.activity_factor(d) for d in (2, 4, 6)] == [1.375, 1.55, 1.725]
+
+
+def test_tdee_prefers_the_wearable_and_skips_today(db, vault):
+    on = local_today()
+    _person(db, on)
+    days = {on - timedelta(days=i): 1900 + 100 * i for i in range(1, 7)}  # 2000 … 2500
+    _wearable(db, on, days | {on: 600})  # today is partial
+    assert nutrition.estimate_tdee(db, on) == (2250.0, "wearable", 6)
+    t = nutrition.targets(db, on)
+    assert (t.kcal, t.tdee, t.tdee_source, t.tdee_days, t.weight_kg, t.goal) == (2250, 2250, "wearable", 6, 80.0,
+                                                                                  "recomp")
+
+
+def test_tdee_falls_back_to_scale_bmr_then_formula(db, vault):
+    on = local_today()
+    _person(db, on, height_cm=180, birth_date=date(on.year - 30, 1, 1))  # 30 years old
+    _wearable(db, on, {on - timedelta(days=i): 2400 for i in range(1, 5)})  # only 4 days: not enough
+    db.add(BodyMetric(kind="bmr_kcal", value=1800, measured_on=on - timedelta(days=3), source="renpho"))
+    db.flush()
+    assert nutrition.estimate_tdee(db, on) == (pytest.approx(2790.0), "scale_bmr", 0)
+
+    db.query(BodyMetric).filter(BodyMetric.kind == "bmr_kcal").delete()
+    db.flush()
+    kcal, src, n = nutrition.estimate_tdee(db, on)
+    assert (src, n) == ("formula", 0) and kcal == pytest.approx(1780 * 1.55)
+
+    body.get_profile(db).height_cm = None
+    db.flush()
+    assert nutrition.estimate_tdee(db, on) is None and nutrition.targets(db, on) is None
+
+
+def test_no_weight_no_targets(db):
+    on = local_today()
+    prof = body.ensure_defaults(db)
+    prof.height_cm, prof.birth_date = 180, date(1990, 1, 1)
+    db.flush()
+    assert nutrition.targets(db, on) is None
+
+
+def test_days_sum_meals_and_mark_complete(db):
+    on = local_today()
+    _meal(db, on, _est(500, 30, 50, 20))
+    _meal(db, on, _est(700, 40, 60, 25))
+    _meal(db, on, "rico")  # free text: a meal without numbers
+    _meal(db, on - timedelta(days=1), _est(400, 20, 30, 10))
+    _meal(db, on, _est(900, 90, 90, 90), kind="body")  # body photos never count
+    today, yesterday = nutrition.days(db, on - timedelta(days=1), on)
+    assert today == nutrition.DayIntake(on, meals=3, kcal=1200, protein_g=70, carbs_g=110, fat_g=45, complete=False)
+    assert (yesterday.day, yesterday.meals, yesterday.kcal) == (on - timedelta(days=1), 1, 400)
+
+    _meal(db, on, None)  # no analysis yet: a meal, no numbers
+    _meal(db, on, _est(300, 20, 30, 10))
+    today = nutrition.days(db, on, on)[0]
+    assert (today.meals, today.kcal, today.complete) == (5, 1500, True)
+
+
+def test_week_averages_only_complete_days(db):
+    on = local_today()
+    for kcal, p in ((800, 40), (800, 40), (800, 40)):
+        _meal(db, on - timedelta(days=1), _est(kcal, p, 80, 30))
+    _meal(db, on, _est(600, 20, 70, 20))
+    w = nutrition.week(db, on)
+    assert len(w["days"]) == 7 and w["days"][0].day == on and w["days"][-1].day == on - timedelta(days=6)
+    assert w["complete"] == 1
+    assert (w["avg"].kcal, w["avg"].protein_g, w["avg"].meals) == (2400, 120, 3)
+    assert w["protein_per_meal"] == pytest.approx(35.0)  # (40·3 + 20) / 4 meals
+
+
+def test_week_without_complete_days(db):
+    on = local_today()
+    _meal(db, on, _est(600, 20, 70, 20))
+    w = nutrition.week(db, on)
+    assert w["complete"] == 0 and w["avg"] is None and w["protein_per_meal"] == pytest.approx(20.0)
+    assert nutrition.week(db, on - timedelta(days=30))["protein_per_meal"] is None

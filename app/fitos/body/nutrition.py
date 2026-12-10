@@ -1,0 +1,154 @@
+"""Nutrition: daily targets from the person's own data and the intake estimated from their meal photos.
+
+Targets (docs/superpowers/specs/2026-12-10-nutrition-tab-design.md): energy expenditure from the active wearable
+(mean `day_kcal` of the 14 days before today, today being partial), else BMR × activity (the scale's BMR, else
+Mifflin–St Jeor); kcal by goal; protein by g/kg of body weight; fat 0.9 g/kg but ≥ 20% of kcal; carbs the rest.
+Intake: the coach's estimate on each meal photo ("Estimado: ~650 kcal · proteína ~32 g · …"), summed per day. A day
+is complete with ≥ 3 meals that carry a kcal estimate; only complete days enter the averages.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, timedelta
+from statistics import fmean
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from ..core.models import ProgressPhoto
+from . import photos, readiness
+from . import service as body
+
+GOAL_KCAL_FACTOR = {"fat_loss": 0.80, "recomp": 1.00, "health": 1.00, "strength": 1.05, "hypertrophy": 1.10}
+GOAL_PROTEIN_G_PER_KG = {"fat_loss": 2.2, "recomp": 2.0, "hypertrophy": 1.8, "strength": 1.8, "health": 1.4}
+FAT_G_PER_KG = 0.9
+FAT_MIN_KCAL_SHARE = 0.20
+MEALS_PER_DAY = 4
+COMPLETE_MEALS = 3
+TDEE_DAYS = 14
+TDEE_MIN_DAYS = 5
+
+
+def _round_to(x: float, step: int) -> int:
+    return int(round(x / step) * step)
+
+
+def compute_targets(weight_kg: float, goal: str, tdee: float) -> dict[str, int]:
+    """kcal, protein, carbs, fat and protein per meal for a body weight, a goal and a daily expenditure."""
+    goal = goal if goal in GOAL_KCAL_FACTOR else "recomp"
+    kcal = tdee * GOAL_KCAL_FACTOR[goal]
+    protein = GOAL_PROTEIN_G_PER_KG[goal] * weight_kg
+    fat = max(FAT_G_PER_KG * weight_kg, FAT_MIN_KCAL_SHARE * kcal / 9)
+    carbs = max(kcal - 4 * protein - 9 * fat, 0) / 4
+    return {"kcal": _round_to(kcal, 50), "protein_g": _round_to(protein, 5), "carbs_g": _round_to(carbs, 5),
+            "fat_g": _round_to(fat, 5), "protein_per_meal_g": _round_to(protein / MEALS_PER_DAY, 5)}
+
+
+def mifflin_bmr(weight_kg: float, height_cm: float, age: int, sex: str) -> float:
+    return 10 * weight_kg + 6.25 * height_cm - 5 * age + (5 if sex == "male" else -161)
+
+
+def activity_factor(days_per_week: int) -> float:
+    if days_per_week <= 2:
+        return 1.375
+    return 1.55 if days_per_week <= 4 else 1.725
+
+
+def estimate_tdee(db: Session, on: date) -> tuple[float, str, int] | None:
+    """(kcal per day, source, wearable days used): "wearable", "scale_bmr" or "formula"; None without enough data."""
+    src = readiness.source(db)
+    if src:
+        rows = readiness.rows_between(db, src, on - timedelta(days=TDEE_DAYS), on - timedelta(days=1))
+        vals = [r["day_kcal"] for r in rows.values() if r.get("day_kcal")]
+        if len(vals) >= TDEE_MIN_DAYS:
+            return fmean(vals), "wearable", len(vals)
+    prof = body.get_profile(db)
+    factor = activity_factor(prof.days_per_week or 4)
+    bmr = body.latest_metric(db, "bmr_kcal")
+    if bmr is not None:
+        return bmr.value * factor, "scale_bmr", 0
+    weight = body.latest_metric(db, "weight_kg")
+    age = body.age(prof, on)
+    if weight is None or not prof.height_cm or age is None:
+        return None
+    return mifflin_bmr(weight.value, prof.height_cm, age, prof.sex) * factor, "formula", 0
+
+
+@dataclass
+class Targets:
+    kcal: int
+    protein_g: int
+    carbs_g: int
+    fat_g: int
+    protein_per_meal_g: int
+    tdee: int
+    tdee_source: str
+    tdee_days: int
+    weight_kg: float
+    weight_on: date
+    goal: str
+
+
+def targets(db: Session, on: date) -> Targets | None:
+    """The day's targets, or None without a body weight or any way to estimate the expenditure."""
+    weight = body.latest_metric(db, "weight_kg")
+    tdee = estimate_tdee(db, on)
+    if weight is None or tdee is None:
+        return None
+    kcal, src, n = tdee
+    goal = body.get_profile(db).primary_goal or "recomp"
+    return Targets(**compute_targets(weight.value, goal, kcal), tdee=_round_to(kcal, 10), tdee_source=src,
+                   tdee_days=n, weight_kg=weight.value, weight_on=weight.measured_on, goal=goal)
+
+
+@dataclass
+class DayIntake:
+    day: date
+    meals: int
+    kcal: int
+    protein_g: int
+    carbs_g: int
+    fat_g: int
+    complete: bool
+
+
+def _cards(db: Session, start: date, end: date) -> dict[date, list[photos.MealCard | None]]:
+    out: dict[date, list[photos.MealCard | None]] = {}
+    for ph in db.scalars(select(ProgressPhoto).where(ProgressPhoto.kind == "meal", ProgressPhoto.taken_on >= start,
+                                                     ProgressPhoto.taken_on <= end)):
+        out.setdefault(ph.taken_on, []).append(photos.meal_card(ph.analysis))
+    return out
+
+
+def _intake(day: date, cards: list[photos.MealCard | None]) -> DayIntake:
+    def total(attr: str) -> int:
+        return sum(getattr(c, attr) or 0 for c in cards if c)
+
+    with_kcal = sum(1 for c in cards if c and c.kcal)
+    return DayIntake(day, meals=len(cards), kcal=total("kcal"), protein_g=total("protein_g"),
+                     carbs_g=total("carbs_g"), fat_g=total("fat_g"), complete=with_kcal >= COMPLETE_MEALS)
+
+
+def days(db: Session, start: date, end: date) -> list[DayIntake]:
+    """Every day in [start, end], newest first, with the sum of its meals (zeros on a day without meals)."""
+    cards = _cards(db, start, end)
+    n = (end - start).days
+    return [_intake(d, cards.get(d, [])) for d in (end - timedelta(days=i) for i in range(n + 1))]
+
+
+def week(db: Session, on: date) -> dict:
+    """The 7 days ending `on`, how many are complete, their average, and the average protein per meal."""
+    start = on - timedelta(days=6)
+    rows = days(db, start, on)
+    full = [r for r in rows if r.complete]
+    avg = None
+    if full:
+        def mean(attr: str) -> int:
+            return round(fmean(getattr(r, attr) for r in full))
+
+        avg = DayIntake(on, meals=mean("meals"), kcal=mean("kcal"), protein_g=mean("protein_g"),
+                        carbs_g=mean("carbs_g"), fat_g=mean("fat_g"), complete=True)
+    proteins = [c.protein_g for cs in _cards(db, start, on).values() for c in cs if c and c.protein_g]
+    return {"days": rows, "complete": len(full), "avg": avg,
+            "protein_per_meal": fmean(proteins) if proteins else None}
