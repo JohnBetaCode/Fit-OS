@@ -116,10 +116,12 @@ def by_date(db: Session, kind: str | None = None) -> list[tuple[date, list[Progr
 
 # A meal's analysis, as the coach writes it (CLI `fitos photos set --analysis`): a first line with the score, then
 # "Key: text" lines. "Nota: 6/10 · desayuno" / "Score: 8/10 · lunch"; "Estimado:" / "Estimate:" carries kcal
-# and protein. Free text without a score still shows, as one line.
+# protein, carbs and fat. Free text without a score still shows, as one line.
 _SCORE = re.compile(r"^\s*(?:nota|score|calificaci[oó]n)\s*:\s*(\d+(?:[.,]\d+)?)\s*/\s*10\s*(?:[·\-–:]\s*(.+))?$", re.I)
 _KCAL = re.compile(r"(\d+)\s*kcal", re.I)
 _PROTEIN = re.compile(r"prote[ií]na?\s*~?\s*(\d+)\s*g", re.I)
+_CARBS = re.compile(r"(?:carbohidratos?|carbohydrates?|carbs?)\s*~?\s*(\d+)\s*g", re.I)
+_FAT = re.compile(r"(?:grasas?|fat)\s*~?\s*(\d+)\s*g", re.I)
 _LINE = re.compile(r"^\s*([A-Za-zÁÉÍÓÚáéíóúñÑ ]{2,20}):\s*(.+)$")
 
 
@@ -129,11 +131,13 @@ class MealCard:
     label: str | None = None
     kcal: int | None = None
     protein_g: int | None = None
+    carbs_g: int | None = None
+    fat_g: int | None = None
     lines: list[tuple[str, str]] = field(default_factory=list)
 
 
 def meal_card(analysis: str | None) -> MealCard | None:
-    """The score, meal name, kcal, protein and the detail lines of a meal's analysis (None without one)."""
+    """The score, meal name, kcal, protein, carbs, fat and the detail lines of a meal's analysis (None without one)."""
     if not analysis or not analysis.strip():
         return None
     card = MealCard()
@@ -149,6 +153,10 @@ def meal_card(analysis: str | None) -> MealCard | None:
             card.kcal = int(k.group(1))
         if card.protein_g is None and (pr := _PROTEIN.search(raw)):
             card.protein_g = int(pr.group(1))
+        if card.carbs_g is None and (cb := _CARBS.search(raw)):
+            card.carbs_g = int(cb.group(1))
+        if card.fat_g is None and (ft := _FAT.search(raw)):
+            card.fat_g = int(ft.group(1))
         kv = _LINE.match(raw)
         card.lines.append((kv.group(1).strip(), kv.group(2).strip()) if kv else ("", raw.strip()))
     return card

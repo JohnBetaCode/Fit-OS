@@ -190,6 +190,16 @@ def test_meal_card_reads_the_analysis():
     assert photos.meal_card(None) is None
 
 
+def test_meal_card_reads_carbs_and_fat():
+    card = photos.meal_card(ANALYSIS)  # "carbohidrato ~30 g · grasa ~45 g"
+    assert (card.kcal, card.protein_g, card.carbs_g, card.fat_g) == (650, 32, 30, 45)
+    eng = photos.meal_card("Score: 8/10 · lunch\nEstimate: ~800 kcal · protein ~55 g · carbs ~70 g · fat ~20 g")
+    assert (eng.carbs_g, eng.fat_g) == (70, 20)
+    plural = photos.meal_card("Estimado: ~500 kcal · carbohidratos ~60 g · grasas ~10 g")
+    assert (plural.carbs_g, plural.fat_g) == (60, 10)
+    assert photos.meal_card("~70 g proteína, ~900 kcal").carbs_g is None
+
+
 def test_meals_show_as_cards_with_score(world):
     with TestClient(app) as c:
         c.post("/progreso/fotos", data={"kind": "meal"}, files=[("files", ("b.jpg", JPEG, "image/jpeg"))])
