@@ -214,6 +214,16 @@ def test_meal_card_reads_carbs_and_fat():
     assert photos.meal_card("~70 g proteína, ~900 kcal").carbs_g is None
 
 
+def test_meal_numbers_come_from_the_estimate_line():
+    """The plate line mentions grams of foods ("yogur sin grasa 200 g"): those are not the meal's macros."""
+    card = photos.meal_card("Nota: 7/10 · cena\nPlato: yogur sin grasa 200 g, pechuga 150 g.\n"
+                            "Estimado: ~400 kcal · proteína ~20 g · carbohidrato ~30 g · grasa ~12 g.")
+    assert (card.kcal, card.protein_g, card.carbs_g, card.fat_g) == (400, 20, 30, 12)
+    no_fat = photos.meal_card("Plato: queso bajo en grasa 30 g.\nEstimado: ~300 kcal · proteína ~25 g")
+    assert (no_fat.kcal, no_fat.protein_g, no_fat.fat_g) == (300, 25, None)
+    assert photos.meal_card("Plate: nonfat 200 g yogurt").fat_g is None  # free text, a word inside another
+
+
 def test_meals_show_as_cards_with_score(world):
     with TestClient(app) as c:
         c.post("/progreso/fotos", data={"kind": "meal"}, files=[("files", ("b.jpg", JPEG, "image/jpeg"))])
@@ -238,9 +248,12 @@ def test_meal_photo_actions_return_to_nutrition(world):
         assert body_up.headers["location"] == "/progreso#fotos"
         with session_scope() as db:
             meal_id, body_id = [p.id for p in db.scalars(select(ProgressPhoto).order_by(ProgressPhoto.id))]
-        moved = c.post(f"/progreso/fotos/{body_id}/tipo", data={"kind": "meal"}, follow_redirects=False)
-        assert moved.headers["location"] == "/nutricion#comidas"
-        gone = c.post(f"/progreso/fotos/{meal_id}/borrar", follow_redirects=False)
+        # each page's own button brings you back to where you pressed it
+        to_body = c.post(f"/progreso/fotos/{meal_id}/tipo", data={"kind": "body"}, follow_redirects=False)
+        assert to_body.headers["location"] == "/nutricion#comidas"  # "Es del cuerpo" on Nutrition
+        to_meal = c.post(f"/progreso/fotos/{meal_id}/tipo", data={"kind": "meal"}, follow_redirects=False)
+        assert to_meal.headers["location"] == "/progreso#fotos"  # "Es una comida" on Progress
+        gone = c.post(f"/progreso/fotos/{meal_id}/borrar", follow_redirects=False)  # a meal again
         assert gone.headers["location"] == "/nutricion#comidas"
         html = c.get("/progreso").text
         assert 'id="comidas-link"' in html and 'href="/nutricion#comidas"' in html and 'class="meal-card' not in html

@@ -120,8 +120,10 @@ def by_date(db: Session, kind: str | None = None) -> list[tuple[date, list[Progr
 _SCORE = re.compile(r"^\s*(?:nota|score|calificaci[oó]n)\s*:\s*(\d+(?:[.,]\d+)?)\s*/\s*10\s*(?:[·\-–:]\s*(.+))?$", re.I)
 _KCAL = re.compile(r"(\d+)\s*kcal", re.I)
 _PROTEIN = re.compile(r"prote[ií]na?\s*~?\s*(\d+)\s*g", re.I)
-_CARBS = re.compile(r"(?:carbohidratos?|carbohydrates?|carbs?)\s*~?\s*(\d+)\s*g", re.I)
-_FAT = re.compile(r"(?:grasas?|fat)\s*~?\s*(\d+)\s*g", re.I)
+_CARBS = re.compile(r"\b(?:carbohidratos?|carbohydrates?|carbs?)\s*~?\s*(\d+)\s*g", re.I)
+_FAT = re.compile(r"\b(?:grasas?|fat)\s*~?\s*(\d+)\s*g", re.I)
+_ESTIMATE = re.compile(r"^\s*(?:estimado|estimate)\s*:", re.I)
+_NUMBERS = (("kcal", _KCAL), ("protein_g", _PROTEIN), ("carbs_g", _CARBS), ("fat_g", _FAT))
 _LINE = re.compile(r"^\s*([A-Za-zÁÉÍÓÚáéíóúñÑ ]{2,20}):\s*(.+)$")
 
 
@@ -149,16 +151,14 @@ def meal_card(analysis: str | None) -> MealCard | None:
             card.score = float(m.group(1).replace(",", "."))
             card.label = (m.group(2) or "").strip() or None
             continue
-        if card.kcal is None and (k := _KCAL.search(raw)):
-            card.kcal = int(k.group(1))
-        if card.protein_g is None and (pr := _PROTEIN.search(raw)):
-            card.protein_g = int(pr.group(1))
-        if card.carbs_g is None and (cb := _CARBS.search(raw)):
-            card.carbs_g = int(cb.group(1))
-        if card.fat_g is None and (ft := _FAT.search(raw)):
-            card.fat_g = int(ft.group(1))
         kv = _LINE.match(raw)
         card.lines.append((kv.group(1).strip(), kv.group(2).strip()) if kv else ("", raw.strip()))
+    # the numbers come from the estimate line when there is one: the plate line names grams of foods
+    # ("yogur sin grasa 200 g") that are not the meal's macros; free text without it is read as a whole
+    lines = [r for r in analysis.splitlines() if _ESTIMATE.match(r)] or analysis.splitlines()
+    for attr, rx in _NUMBERS:
+        hit = next((m for r in lines if (m := rx.search(r))), None)
+        setattr(card, attr, int(hit.group(1)) if hit else None)
     return card
 
 

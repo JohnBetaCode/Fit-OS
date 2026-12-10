@@ -515,11 +515,12 @@ def set_photo_kind(photo_id: int, kind: str = Form(...), pose: str | None = Form
     ph = db.get(ProgressPhoto, photo_id)
     if ph is None:
         raise HTTPException(404)
+    place = _photo_place(ph.kind)  # back to the page whose button was pressed, not where the photo went
     try:
         photos.update(db, ph, kind=kind, pose=pose)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
-    return RedirectResponse(_photo_place(ph.kind), status_code=303)
+    return RedirectResponse(place, status_code=303)
 
 
 @router.get("/fotos/{photo_id}")
