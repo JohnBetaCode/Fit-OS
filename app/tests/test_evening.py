@@ -9,18 +9,33 @@ from types import SimpleNamespace
 
 import pytest
 from factories import log_session, make_catalog, make_profile
+from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from fitos.body import photos
 from fitos.body import service as body
 from fitos.body.nutrition import DayIntake, Targets
 from fitos.coach import llm as llm_mod
+from fitos.core import prefs
 from fitos.core.db import session_scope
+from fitos.core.models import WaMessage
 from fitos.core.settings import get_settings
-from fitos.core.timeutil import local_today, utcnow
-from fitos.training.evening import EveningComment, coach_comment, evening_report, report_text, rule_notes
+from fitos.core.timeutil import local_now, local_today, utcnow
+from fitos.main import app
+from fitos.training import evening
+from fitos.training.evening import (
+    EveningComment,
+    coach_comment,
+    evening_report,
+    report_text,
+    rule_notes,
+    send_evening_summary,
+)
 from fitos.web.bodymap import MAP_COLORS, figures, rasterize, standalone_svg
 
 TODAY = local_today()
+AT_1930 = local_now().replace(hour=19, minute=30, second=0, microsecond=0)
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 100
 JPEG = b"\xff\xd8\xff\xe0" + b"0" * 2000
 TARGETS = Targets(kcal=2250, protein_g=165, carbs_g=235, fat_g=75, protein_per_meal_g=40, tdee=2250,
                   tdee_source="formula", tdee_days=0, weight_kg=80.0, weight_on=TODAY, goal="recomp")
@@ -161,3 +176,63 @@ async def test_comment_falls_back_on_bad_answers(fake_llm, monkeypatch):
 
     monkeypatch.setattr(fake_llm, "parse", boom)
     assert await coach_comment("x") is None
+
+
+def _fake_png(svg, out, **_k):
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(PNG)
+    return True
+
+
+def _sent() -> list[WaMessage]:
+    with session_scope() as db:
+        rows = db.scalars(select(WaMessage).where(WaMessage.handler == "evening").order_by(WaMessage.id)).all()
+        return [SimpleNamespace(kind=m.kind, body=m.body, media=m.media) for m in rows]
+
+
+@pytest.fixture
+def data_dir(monkeypatch, tmp_path):
+    monkeypatch.setattr(get_settings(), "data_dir", tmp_path)
+    return tmp_path
+
+
+async def test_job_sends_image_with_caption(world, data_dir, monkeypatch):
+    monkeypatch.setattr(evening, "rasterize", _fake_png)
+    assert await send_evening_summary(AT_1930) == "enviado"
+    [msg] = _sent()
+    assert msg.kind == "image" and msg.body.startswith("🌙") and "💬" in msg.body  # rule notes: no LLM in tests
+    assert msg.media["path"].endswith(f"evening-{TODAY.isoformat()}.png")
+
+
+async def test_job_text_only_when_image_fails(world, data_dir, monkeypatch):
+    monkeypatch.setattr(evening, "rasterize", lambda *a, **k: False)
+    assert await send_evening_summary(AT_1930) == "enviado sin imagen"
+    [msg] = _sent()
+    assert msg.kind == "text" and msg.body.startswith("🌙")
+
+
+async def test_job_uses_the_coach_comment(world, data_dir, monkeypatch, fake_llm):
+    monkeypatch.setattr(evening, "rasterize", _fake_png)
+    fake_llm.script.append(_answer("Buen día de pecho.\nMañana más proteína."))
+    assert await send_evening_summary(AT_1930) == "enviado"
+    assert "💬 Buen día de pecho.\n💬 Mañana más proteína." in _sent()[0].body
+
+
+async def test_job_window_and_long_caption(world, data_dir, monkeypatch):
+    assert await send_evening_summary(AT_1930 + timedelta(hours=4)) == "fuera de ventana (el proceso arrancó tarde)"
+    with session_scope() as db:
+        prefs.set_(db, "evening_summary_hour", "20:00")
+    assert await send_evening_summary(AT_1930 + timedelta(hours=3, minutes=20)) != "fuera de ventana (el proceso arrancó tarde)"
+    monkeypatch.setattr(evening, "rasterize", _fake_png)
+    monkeypatch.setattr(evening, "report_text", lambda r, c: "🌙 *Balance del día* · x\n" + "x" * 1200)
+    assert await send_evening_summary(AT_1930) == "enviado"
+    image, text = _sent()[-2:]
+    assert image.kind == "image" and len(image.body) < 100 and text.kind == "text" and len(text.body) > 1000
+
+
+def test_settings_save_evening(world):
+    with TestClient(app) as c:
+        assert c.post("/ajustes", data={"evening_summary_hour": "20:00"}, follow_redirects=False).status_code == 303
+        assert "evening_summary_enabled" in c.get("/ajustes").text
+    with session_scope() as db:
+        assert prefs.get(db, "evening_summary_hour") == "20:00" and prefs.get(db, "evening_summary_enabled") is False

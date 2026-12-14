@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -15,13 +15,21 @@ from sqlalchemy.orm import Session
 from ..body import days, nutrition
 from ..body.service import get_profile
 from ..catalog.service import muscle_label
+from ..core import prefs, tenancy
+from ..core.db import session_scope
 from ..core.models import WorkoutSession
+from ..core.timeutil import local_now
 from ..i18n import _, lang
+from ..wa.outbox import enqueue_media, enqueue_text, gym_chat
+from ..web.bodymap import MAP_COLORS, figures, rasterize, standalone_svg
 from . import assist, metrics, recovery
 
 log = logging.getLogger("fitos.evening")
 
 MIN_MEALS = 3  # a day with fewer meal photos isn't complete (same rule as the Nutrition tab)
+CAPTION_MAX = 1000  # WhatsApp cuts longer photo captions: past this, the text goes as its own message
+LATE = timedelta(hours=3)  # a process that starts later than this after the hour skips the day
+KEEP_DAYS = 2  # older pictures are deleted when a new one is written
 
 
 def evening_report(db: Session, on: date) -> dict:
@@ -141,3 +149,51 @@ async def coach_comment(report: str, timeout_s: float = 45.0) -> list[str] | Non
         return None
     lines = [ln.strip()[:200] for ln in out.comment.splitlines() if ln.strip()]
     return lines[:3] or None
+
+
+# ── The job ──────────────────────────────────────────────────────────────────────────────────────────────
+def _map_svg(db: Session) -> str:
+    rows = recovery.recovery(db)
+    fills = {r.key: MAP_COLORS[r.status] for r in rows}
+    return standalone_svg(figures(get_profile(db).sex, fills, {}, {r.key: r.fatigue for r in rows}))
+
+
+def _picture_path(on: date):
+    folder = tenancy.user_dir() / "reports"
+    for old in folder.glob("evening-*.png") if folder.is_dir() else []:
+        try:
+            if date.fromisoformat(old.stem.removeprefix("evening-")) < on - timedelta(days=KEEP_DAYS):
+                old.unlink(missing_ok=True)
+        except ValueError:
+            continue
+    return folder / f"evening-{on.isoformat()}.png"
+
+
+async def send_evening_summary(now: datetime | None = None) -> str:
+    """The daily evening message for the current account: text from code, a comment from the coach (or the
+    rule-based notes) and the recovery map as a picture (text only when the picture can't be made)."""
+    now = now or local_now()
+    with session_scope() as db:
+        if not gym_chat():
+            return _("sin grupo configurado")
+        h, m = (prefs.get(db, "evening_summary_hour") or "19:30").split(":")
+        if now - now.replace(hour=int(h), minute=int(m), second=0, microsecond=0) > LATE:
+            return _("fuera de ventana (el proceso arrancó tarde)")
+        on = now.date()
+        r = evening_report(db, on)
+        svg = _map_svg(db)
+        notes = rule_notes(r)
+    comment = await coach_comment(report_text(r, [])) or notes
+    text = report_text(r, comment)
+    png = _picture_path(on)
+    ok = await asyncio.to_thread(rasterize, svg, png)
+    with session_scope() as db:
+        if not ok:
+            enqueue_text(db, text, handler="evening")
+            return _("enviado sin imagen")
+        if len(text) > CAPTION_MAX:
+            enqueue_media(db, "image", str(png), text.split("\n", 1)[0], handler="evening")
+            enqueue_text(db, text, handler="evening")
+        else:
+            enqueue_media(db, "image", str(png), text, handler="evening")
+    return _("enviado")

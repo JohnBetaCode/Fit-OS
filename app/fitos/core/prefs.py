@@ -18,6 +18,8 @@ DEFAULTS: dict[str, Any] = {
     "clip_policy": "first_time",  # first_time | always | on_demand
     "weekly_summary_enabled": True,  # Sunday summary in the group
     "weekly_summary_hour": "19:00",
+    "evening_summary_enabled": True,  # daily day-in-review in the group: workout, food, recovery map
+    "evening_summary_hour": "19:30",
     "warmup_sets": True,  # suggest a warm-up ramp on the first heavy lift of each muscle
     "rest_alert": True,  # "rest is over" message after each set
     "wa_mode": "full",  # full: log sets in the group | reports: plan, day and week reports and photos only

@@ -90,7 +90,15 @@ Nothing is sent during quiet hours.
 | **Coach** | Chat with Claude (when `LLM_MODE=live`) |
 | **Profile** (Perfil) | Goal, experience, days and times, injuries, equipment per place: what the planner uses |
 | **Integrations** (Integraciones) | Placeholders for Whoop, Apple Health and Garmin (not implemented yet) |
-| **Settings** (Ajustes) | Language, morning plan and quiet hours, rest timers and alerts, warm-ups, exercise cards, Sunday summary, RIR target, weekly set band, program template, coach budget, **export everything** (ZIP with CSV, JSON and a printable report), system health |
+| **Settings** (Ajustes) | Language, morning plan and quiet hours, rest timers and alerts, warm-ups, exercise cards, evening summary, Sunday summary, RIR target, weekly set band, program template, coach budget, **export everything** (ZIP with CSV, JSON and a printable report), system health |
+
+## Evening summary
+
+Every evening (19:30 by default; Settings → hour, or turn it off) the group gets the day in review: the
+workout (or rest day), calories and macros from your meal photos against your targets, which muscles are
+fatigued, recovering or ready, and a picture of the body map. With the coach LLM on, it adds two or three
+lines of comment; without it, short notes from the numbers (missing meal photos, low protein, a workout much
+longer than planned, poor sleep).
 
 ## Sunday summary and export
 

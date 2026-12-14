@@ -101,6 +101,7 @@ EN: dict[str, str] = {
     "Avisar cuando termine el descanso entre sets": "Tell me when the rest between sets is over",
     "Sugerir series de calentamiento": "Suggest warm-up sets",
     "Resumen de la semana los domingos a las": "Weekly summary on Sundays at",
+    "Balance del día por la noche a las": "Day in review every evening at",
     # ── Measurements and progress photos ──
     "Medidas": "Measurements",
     "También por WhatsApp: <b>cintura 84, pecho 102</b>. Mide en ayunas, a la misma hora, con la cinta sin apretar.":

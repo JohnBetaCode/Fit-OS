@@ -66,7 +66,9 @@ deploy/       target.env.example; your target.env and local/ notes are gitignore
 
 `scheduler.py` keeps a list of jobs with an interval or a daily time; `job_runs` makes each run idempotent
 (a restart never sends the morning plan twice). Jobs: WAHA health (5 min), session timeouts (1 min),
-morning plan (daily at your hour), day close (marks missed or completed days). Nothing runs while the system
+morning plan (daily at your hour), evening summary (daily, 19:30 by default: the day's workout, food,
+recovery map picture and a coach comment, with rule-based notes when the LLM is off), day close (marks missed
+or completed days). Nothing runs while the system
 clock is before 2026 (boards without an RTC).
 
 ## Data

@@ -30,3 +30,11 @@ def test_interval_period_keys():
     now = datetime(2026, 11, 16, 9, 7, tzinfo=TZ)
     keys = dict(due_jobs(now, {}, set(), [j for j in JOBS if j.name == "waha_check"]))
     assert keys["waha_check"] == "2026-11-16T109"
+
+
+def test_evening_summary_at_its_hour_and_toggle():
+    at = datetime(2026, 11, 16, 19, 29, tzinfo=TZ)
+    assert "evening_summary" not in [j for j, _ in due_jobs(at, {}, set())]
+    at = datetime(2026, 11, 16, 19, 31, tzinfo=TZ)
+    assert ("evening_summary", "2026-11-16") in due_jobs(at, {}, set())  # 19:30 even without the pref row
+    assert "evening_summary" not in [j for j, _ in due_jobs(at, {"evening_summary_enabled": False}, set())]

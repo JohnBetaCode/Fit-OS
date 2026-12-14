@@ -170,7 +170,7 @@ All settings live in `.env` (see `.env.example`, which documents every key). The
 | `LLM_MODE` | `off` (default), `live`, or `fake` (development) |
 | `BACKUP_RECIPIENTS_FILE`, `BACKUP_CRON` | Encrypted nightly backups, see [deployment](deployment.md#backups) |
 
-In-app preferences (morning plan hour, quiet hours, rest timers, clip policy, weekly set targets, LLM budget)
+In-app preferences (morning plan and evening summary hours, quiet hours, rest timers, clip policy, weekly set targets, LLM budget)
 are edited in the **Settings** tab and stored in the DB.
 
 ## Troubleshooting

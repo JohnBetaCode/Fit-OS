@@ -77,6 +77,13 @@ async def morning_plan() -> str | None:
     return await send_morning_plan()
 
 
+@job_handler("evening_summary")
+async def evening_summary() -> str | None:
+    from .training.evening import send_evening_summary  # noqa: PLC0415
+
+    return await send_evening_summary()
+
+
 @job_handler("day_close")
 async def day_close() -> str | None:
     from .training.service import close_day  # noqa: PLC0415

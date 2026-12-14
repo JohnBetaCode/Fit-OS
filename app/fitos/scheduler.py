@@ -36,13 +36,16 @@ class Job:
     time_pref: str = ""  # daily: clave de settings con "HH:MM"
     enabled_pref: str = ""  # clave booleana opcional
     server: bool = False  # about the server, not a person: runs only for the primary account
+    default_time: str = "06:30"  # daily: when the pref row is missing
 
 
 JOBS: list[Job] = [
     Job("waha_check", "interval", minutes=5, server=True),
     Job("session_timeouts", "interval", minutes=1),
     Job("morning_plan", "daily", time_pref="morning_hour", enabled_pref="morning_enabled"),
-    Job("day_close", "daily", time_pref="day_close_hour"),
+    Job("day_close", "daily", time_pref="day_close_hour", default_time="23:30"),
+    Job("evening_summary", "daily", time_pref="evening_summary_hour", enabled_pref="evening_summary_enabled",
+        default_time="19:30"),
     Job("weekly_summary", "daily", time_pref="weekly_summary_hour", enabled_pref="weekly_summary_enabled"),
     Job("renpho_sync", "interval", minutes=240),  # smart-scale weigh-ins, for whoever linked Renpho
     Job("whoop_sync", "interval", minutes=60),  # recovery, sleep and strain, for whoever linked WHOOP
@@ -90,7 +93,7 @@ def due_jobs(now_local: datetime, settings: dict, done: set[tuple[str, str]], jo
         if j.kind == "interval":
             key = f"{day}T{minute_of_day // j.minutes}"
         else:
-            h, m = _hhmm(settings.get(j.time_pref), "23:30" if j.name == "day_close" else "06:30")
+            h, m = _hhmm(settings.get(j.time_pref), j.default_time)
             if minute_of_day < h * 60 + m:
                 continue
             key = day

@@ -60,8 +60,8 @@ in a SQLite file you own and encrypted backups only you can open.
   band, streaks), **Exercises** (a bank of 1,300+ with animations and your history on each).
 - **Labs**: 29 biomarkers with reference ranges by sex and age, your own stricter goals, status per value,
   and an import that flags ambiguous values for review instead of guessing.
-- **Profile** (goal, days, times, injuries, equipment per place) and **Settings** (morning plan, quiet
-  hours, rest timers, RIR target, program template).
+- **Profile** (goal, days, times, injuries, equipment per place) and **Settings** (morning plan, evening
+  summary, quiet hours, rest timers, RIR target, program template).
 - **Smart scale (optional)**: link a Renpho account in Integrations and every weigh-in comes in on its own
   (weight, body fat, muscle, water, visceral fat, BMR…), one per day, shown in Progress and read by the coach.
   Renpho has no official API, so this may break when they change theirs.

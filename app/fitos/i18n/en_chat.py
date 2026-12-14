@@ -103,6 +103,7 @@ EN: dict[str, str] = {
     "ya hay sesión activa": "a session is already active",
     "plan {status}": "plan {status}",
     "enviado": "sent",
+    "enviado sin imagen": "sent without the picture",
     # ── wa/router.py: help ───────────────────────────────────────────────────
     "• *hoy* — el plan de hoy · *2* otro lugar · *3* otro enfoque · *4* descanso":
         "• *today* — today's plan · *2* other place · *3* other focus · *4* rest",
