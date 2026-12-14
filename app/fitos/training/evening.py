@@ -4,8 +4,11 @@ rule-based notes stand in when it isn't available."""
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from datetime import date
 
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,8 +16,10 @@ from ..body import days, nutrition
 from ..body.service import get_profile
 from ..catalog.service import muscle_label
 from ..core.models import WorkoutSession
-from ..i18n import _
+from ..i18n import _, lang
 from . import assist, metrics, recovery
+
+log = logging.getLogger("fitos.evening")
 
 MIN_MEALS = 3  # a day with fewer meal photos isn't complete (same rule as the Nutrition tab)
 
@@ -99,3 +104,40 @@ def report_text(r: dict, comment: list[str]) -> str:
             lines.append(fmt.replace("{names}", ", ".join(r["recovery"][status])))
     lines.extend(f"💬 {c}" for c in comment)
     return "\n".join(lines)
+
+
+# ── Coach comment ────────────────────────────────────────────────────────────────────────────────────────
+class EveningComment(BaseModel):
+    comment: str
+
+
+EVENING_PROMPTS = {
+    "es": ("Eres el coach de gimnasio de esta persona. Este es su balance de hoy:\n\n{report}\n\n"
+           "Escribe 2 o 3 líneas cortas y francas sobre el día: qué salió bien y qué ajustar mañana. Usa solo los "
+           "números del balance, no inventes otros. Sin saludo ni despedida. Una idea por línea."),
+    "en": ("You are this person's gym coach. This is their day in review:\n\n{report}\n\n"
+           "Write 2 or 3 short, frank lines about the day: what went well and what to adjust tomorrow. Use only "
+           "the numbers in the review, never new ones. No greeting or sign-off. One idea per line."),
+}
+
+
+async def coach_comment(report: str, timeout_s: float = 45.0) -> list[str] | None:
+    """Up to three comment lines from the coach LLM; None when it's off, out of budget, failing, slow, refusing
+    or silent (the caller then uses `rule_notes`)."""
+    from ..coach import llm as llm_mod  # noqa: PLC0415
+
+    if not llm_mod.available():
+        return None
+    try:
+        resp = await asyncio.wait_for(llm_mod.get_llm().parse(
+            "evening_summary", EveningComment, model=llm_mod.config()["model"], effort="low", max_tokens=4000,
+            messages=[{"role": "user", "content": EVENING_PROMPTS[lang()].format(report=report)}],
+        ), timeout=timeout_s)
+    except Exception:  # noqa: BLE001 - the message goes out with the rule-based notes
+        log.warning("evening comment from the LLM failed; using the rule-based notes", exc_info=True)
+        return None
+    out = getattr(resp, "parsed_output", None)
+    if getattr(resp, "stop_reason", None) == "refusal" or out is None:
+        return None
+    lines = [ln.strip()[:200] for ln in out.comment.splitlines() if ln.strip()]
+    return lines[:3] or None

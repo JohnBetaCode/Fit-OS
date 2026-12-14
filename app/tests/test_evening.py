@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import shutil
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 from factories import log_session, make_catalog, make_profile
@@ -12,9 +13,11 @@ from factories import log_session, make_catalog, make_profile
 from fitos.body import photos
 from fitos.body import service as body
 from fitos.body.nutrition import DayIntake, Targets
+from fitos.coach import llm as llm_mod
 from fitos.core.db import session_scope
+from fitos.core.settings import get_settings
 from fitos.core.timeutil import local_today, utcnow
-from fitos.training.evening import evening_report, report_text, rule_notes
+from fitos.training.evening import EveningComment, coach_comment, evening_report, report_text, rule_notes
 from fitos.web.bodymap import MAP_COLORS, figures, rasterize, standalone_svg
 
 TODAY = local_today()
@@ -121,3 +124,40 @@ def test_rule_notes_order_and_cap():
     assert "fotos" in rule_notes(r)[0]
     r.update(intake=DayIntake(TODAY, 3, 2200, 170, 230, 70, True), session_min=50)
     assert len(rule_notes(r)) == 1 and "2/5" in rule_notes(r)[0]  # only the sleep note is left
+
+
+@pytest.fixture
+def fake_llm(monkeypatch):
+    monkeypatch.setattr(get_settings(), "llm_mode", "fake")
+    fake = llm_mod.FakeLLM()
+    llm_mod.set_llm(fake)
+    yield fake
+    llm_mod.set_llm(None)
+
+
+def _answer(comment: str | None, stop: str = "end_turn") -> SimpleNamespace:
+    out = EveningComment(comment=comment) if comment is not None else None
+    return SimpleNamespace(stop_reason=stop, usage=None, parsed_output=out)
+
+
+async def test_comment_none_without_llm():
+    assert await coach_comment("x") is None  # LLM_MODE=off in tests
+
+
+async def test_comment_from_llm(fake_llm):
+    fake_llm.script.append(_answer("Uno\n\nDos\nTres\nCuatro"))
+    assert await coach_comment("x") == ["Uno", "Dos", "Tres"]
+    assert fake_llm.calls[-1]["purpose"] == "evening_summary"
+
+
+async def test_comment_falls_back_on_bad_answers(fake_llm, monkeypatch):
+    fake_llm.script.append(_answer("   "))
+    assert await coach_comment("x") is None
+    fake_llm.script.append(_answer(None, stop="refusal"))
+    assert await coach_comment("x") is None
+
+    async def boom(*_a, **_k):
+        raise RuntimeError("api down")
+
+    monkeypatch.setattr(fake_llm, "parse", boom)
+    assert await coach_comment("x") is None
