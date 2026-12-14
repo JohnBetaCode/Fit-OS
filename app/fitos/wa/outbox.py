@@ -121,9 +121,27 @@ async def _send_one(msg_id: int) -> None:
             msg = db.get(WaMessage, msg_id)
             msg.attempts += 1
             msg.error = str(e)[:500]
-            if msg.attempts >= MAX_ATTEMPTS:
+            attempts, last = msg.attempts, msg.attempts >= MAX_ATTEMPTS
+            if last:
                 msg.status = "failed"
-        await asyncio.sleep(min(30, 2 ** msg.attempts))
+        if last and kind in ("image", "video") and chat and body.strip() and await _caption_as_text(msg_id, chat, body):
+            return
+        await asyncio.sleep(min(30, 2 ** attempts))
+
+
+async def _caption_as_text(msg_id: int, chat: str, body: str) -> bool:
+    """A picture or clip that keeps failing still delivers its words: the caption goes as a text message."""
+    try:
+        wa_id = await get_client().send_text(chat, body)
+    except Exception as e:  # noqa: BLE001
+        log.warning("envío %s como texto también falló: %s", msg_id, e)
+        return False
+    with session_scope() as db:
+        msg = db.get(WaMessage, msg_id)
+        msg.status, msg.sent_at = "sent", utcnow()
+        if wa_id and db.scalar(select(WaMessage.id).where(WaMessage.wa_id == wa_id)) is None:
+            msg.wa_id = wa_id
+    return True
 
 
 def _sent_last_hour(db: Session) -> int:

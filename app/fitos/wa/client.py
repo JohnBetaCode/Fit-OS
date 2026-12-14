@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import logging
+import mimetypes
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -110,7 +111,8 @@ class LiveWaha:
         data = base64.b64encode(path.read_bytes()).decode()
         body = {
             "chatId": chat_id,
-            "file": {"mimetype": "image/jpeg", "filename": path.name, "data": data},
+            "file": {"mimetype": mimetypes.guess_type(path.name)[0] or "image/jpeg", "filename": path.name,
+                     "data": data},
             "caption": caption,
         }
         return self._sent_id(await self._post("/api/sendImage", body, timeout=60.0))

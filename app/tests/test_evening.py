@@ -18,7 +18,7 @@ from fitos.body.nutrition import DayIntake, Targets
 from fitos.coach import llm as llm_mod
 from fitos.core import prefs
 from fitos.core.db import session_scope
-from fitos.core.models import WaMessage
+from fitos.core.models import PlannedSession, WaMessage, WorkoutSession
 from fitos.core.settings import get_settings
 from fitos.core.timeutil import local_now, local_today, utcnow
 from fitos.main import app
@@ -110,7 +110,7 @@ def test_report_with_workout_and_meals(world):
 
 def test_rest_day_without_meals_or_targets():
     with session_scope() as db:
-        body.ensure_defaults(db)
+        body.ensure_defaults(db).schedule = {}  # not a training day
         r = evening_report(db, TODAY)
         text = report_text(r, rule_notes(r))
     assert r["workouts"] == [] and r["targets"] is None
@@ -131,13 +131,13 @@ def test_two_sessions_same_day(world_two):
 
 
 def test_rule_notes_order_and_cap():
-    r = {"intake": DayIntake(TODAY, 3, 1500, 90, 150, 50, True), "targets": TARGETS, "session_min": 130,
+    r = {"intake": DayIntake(TODAY, 3, 1500, 90, 150, 50, True), "targets": TARGETS, "longest_min": 130,
          "planned_min": 60, "sleep": 2, "energy": 3, "workouts": ["x"], "active": False}
     notes = rule_notes(r)
     assert len(notes) == 3 and "proteína" in notes[0].lower() and "kcal" in notes[1] and "min" in notes[2]
     r["intake"] = DayIntake(TODAY, 1, 600, 40, 60, 20, False)
     assert "fotos" in rule_notes(r)[0]
-    r.update(intake=DayIntake(TODAY, 3, 2200, 170, 230, 70, True), session_min=50)
+    r.update(intake=DayIntake(TODAY, 3, 2200, 170, 230, 70, True), longest_min=50)
     assert len(rule_notes(r)) == 1 and "2/5" in rule_notes(r)[0]  # only the sleep note is left
 
 
@@ -236,3 +236,84 @@ def test_settings_save_evening(world):
         assert "evening_summary_enabled" in c.get("/ajustes").text
     with session_scope() as db:
         assert prefs.get(db, "evening_summary_hour") == "20:00" and prefs.get(db, "evening_summary_enabled") is False
+
+
+# ── Final-review fixes ───────────────────────────────────────────────────────────────────────────────────
+async def test_live_send_image_uses_the_file_type(tmp_path, monkeypatch):
+    from fitos.wa.client import LiveWaha
+
+    png = tmp_path / "map.png"
+    png.write_bytes(PNG)
+    w, seen = LiveWaha(), {}
+
+    async def fake_post(path, body, timeout=20.0):
+        seen.update(body)
+        return {"id": "wamid.1"}
+
+    monkeypatch.setattr(w, "_post", fake_post)
+    await w.send_image("123@g.us", png, "cap")
+    assert seen["file"]["mimetype"] == "image/png"
+
+
+async def test_outbox_sends_the_caption_as_text_when_the_image_keeps_failing(tmp_path, fake_wa, monkeypatch):
+    from fitos.wa import outbox
+
+    png = tmp_path / "map.png"
+    png.write_bytes(PNG)
+
+    async def refuse(*_a, **_k):
+        raise RuntimeError("image rejected")
+
+    async def no_sleep(_s):
+        return None
+
+    monkeypatch.setattr(fake_wa, "send_image", refuse)
+    monkeypatch.setattr(outbox.asyncio, "sleep", no_sleep)
+    with session_scope() as db:
+        mid = outbox.enqueue_media(db, "image", str(png), "🌙 balance", handler="evening").id
+    for _ in range(outbox.MAX_ATTEMPTS):
+        await outbox._send_one(mid)
+    assert [(m.kind, m.text) for m in fake_wa.sent] == [("text", "🌙 balance")]
+    with session_scope() as db:
+        assert db.get(WaMessage, mid).status == "sent"
+
+
+async def test_job_runs_in_the_background(world, data_dir, monkeypatch):
+    import asyncio
+
+    from fitos import jobs
+
+    monkeypatch.setattr(evening, "rasterize", _fake_png)
+    monkeypatch.setattr(evening, "local_now", lambda: AT_1930)
+    assert await jobs.evening_summary() == "en segundo plano"  # the scheduler isn't held by the LLM call
+    await asyncio.gather(*list(evening._tasks))
+    assert _sent()[0].kind == "image"
+
+
+def test_skipped_training_day_is_not_called_rest():
+    with session_scope() as db:
+        prof = body.ensure_defaults(db)
+        prof.schedule = {["mon", "tue", "wed", "thu", "fri", "sat", "sun"][TODAY.weekday()]: {"time": "06:30"}}
+        db.flush()
+        assert "📋 Sin entreno registrado hoy" in report_text(evening_report(db, TODAY), [])
+        db.add(PlannedSession(date=TODAY, focus_label="Pierna", status="proposed"))
+        db.flush()
+        text = report_text(evening_report(db, TODAY), [])
+    assert "Pierna" in text and "😴" not in text
+
+
+def test_duration_note_uses_the_longest_session(world_two):
+    with session_scope() as db:
+        for ws in db.scalars(select(WorkoutSession)).all():
+            ws.ended_at = ws.started_at + timedelta(minutes=50)
+        db.flush()
+        r = evening_report(db, TODAY)
+    assert r["longest_min"] == 50 and not any("min para un plan" in n for n in rule_notes(r))
+
+
+async def test_job_text_only_when_the_picture_folder_fails(world, data_dir, monkeypatch):
+    def broken(_on):
+        raise PermissionError("read-only data dir")
+
+    monkeypatch.setattr(evening, "_picture_path", broken)
+    assert await send_evening_summary(AT_1930) == "enviado sin imagen"

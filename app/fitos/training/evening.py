@@ -43,6 +43,11 @@ def evening_report(db: Session, on: date) -> dict:
     if done:
         sleep, energy, _text = assist.parse_note(done[-1].notes)
     mark = days.between(db, on, on).get(on)
+    from . import service as tr  # noqa: PLC0415
+
+    plan = tr.plan_for(db, on)
+    planned = (_(plan.focus_label) if plan and plan.status in ("proposed", "accepted", "skipped") else
+               "" if tr.is_training_day(db, on) else None)  # "" = a training day without a written plan
     rows = sorted(recovery.recovery(db), key=lambda r: -r.fatigue)
     groups: dict[str, list[str]] = {"fatigued": [], "recovering": [], "ready": []}
     for r in rows:
@@ -52,10 +57,11 @@ def evening_report(db: Session, on: date) -> dict:
         "workouts": [_summary_text(db, ws) for ws in done],
         "active": any(ws.state != "completed" for ws in sessions),
         "marked": days.label(mark.kind) if mark else None,
+        "planned": planned,
         "intake": nutrition.days(db, on, on)[0],
         "targets": nutrition.targets(db, on),
         "recovery": groups,
-        "session_min": sum(metrics.session_summary(db, ws.id)["duration_min"] for ws in done),
+        "longest_min": max((metrics.session_summary(db, ws.id)["duration_min"] for ws in done), default=0),
         "planned_min": get_profile(db).session_minutes if done else None,
         "sleep": sleep,
         "energy": energy,
@@ -75,9 +81,9 @@ def rule_notes(r: dict) -> list[str]:
         if abs(intake.kcal - t.kcal) > 0.15 * t.kcal:
             notes.append(_("Calorías lejos de la meta: {k} de {t} kcal.", k=intake.kcal, t=t.kcal))
     planned = r.get("planned_min")
-    if r.get("workouts") and planned and r.get("session_min", 0) > 1.5 * planned:
+    if r.get("workouts") and planned and r.get("longest_min", 0) > 1.5 * planned:
         notes.append(_("Entreno de {m} min para un plan de {p}: recorta series o descansos.",
-                       m=r["session_min"], p=planned))
+                       m=r["longest_min"], p=planned))
     sleep, energy = r.get("sleep"), r.get("energy")
     if any(x is not None and x <= 2 for x in (sleep, energy)):
         notes.append(_("Hoy dormiste o rendiste poco (sueño {s}/5 · energía {e}/5): prioriza dormir temprano.",
@@ -104,7 +110,14 @@ def report_text(r: dict, comment: list[str]) -> str:
     if r["active"]:
         lines.append(_("⏳ Entreno en curso: ciérralo para que cuente."))
     if not r["workouts"] and not r["active"]:
-        lines.append(_("📌 Día marcado: {label}", label=r["marked"]) if r["marked"] else _("😴 Día de descanso"))
+        if r["marked"]:
+            lines.append(_("📌 Día marcado: {label}", label=r["marked"]))
+        elif r.get("planned"):
+            lines.append(_("📋 Sin entreno registrado (estaba planeado: {focus})", focus=r["planned"]))
+        elif r.get("planned") == "":
+            lines.append(_("📋 Sin entreno registrado hoy"))
+        else:
+            lines.append(_("😴 Día de descanso"))
     lines.append(_food_line(r["intake"], r["targets"]))
     for status, fmt in (("fatigued", _("🔴 Fatigado: {names}")), ("recovering", _("🟠 Recuperando: {names}")),
                         ("ready", _("🟢 Listo: {names}"))):
@@ -185,8 +198,12 @@ async def send_evening_summary(now: datetime | None = None) -> str:
         notes = rule_notes(r)
     comment = await coach_comment(report_text(r, [])) or notes
     text = report_text(r, comment)
-    png = _picture_path(on)
-    ok = await asyncio.to_thread(rasterize, svg, png)
+    try:
+        png = _picture_path(on)
+        ok = await asyncio.to_thread(rasterize, svg, png)
+    except OSError:
+        log.warning("evening picture failed; sending the text alone", exc_info=True)
+        ok = False
     with session_scope() as db:
         if not ok:
             enqueue_text(db, text, handler="evening")
@@ -197,3 +214,22 @@ async def send_evening_summary(now: datetime | None = None) -> str:
         else:
             enqueue_media(db, "image", str(png), text, handler="evening")
     return _("enviado")
+
+
+_tasks: set[asyncio.Task] = set()  # running background sends (kept so they aren't garbage-collected)
+
+
+async def _send_logged() -> None:
+    try:
+        log.info("evening summary: %s", await send_evening_summary())
+    except Exception:  # noqa: BLE001
+        log.exception("evening summary failed")
+
+
+def start_evening_summary() -> str:
+    """Start the send in the background: the scheduler's loop (rest alerts, timeouts, other accounts) isn't held
+    while the coach LLM writes the comment. The task inherits the current account (tenancy context)."""
+    task = asyncio.create_task(_send_logged())
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+    return _("en segundo plano")
