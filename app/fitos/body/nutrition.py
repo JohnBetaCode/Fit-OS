@@ -2,7 +2,7 @@
 
 Targets (docs/superpowers/specs/2026-12-10-nutrition-tab-design.md): energy expenditure from the active wearable
 (mean `day_kcal` of the 14 days before today, today being partial), else BMR × activity (the scale's BMR, else
-Mifflin–St Jeor); kcal by goal; protein by g/kg of body weight; fat 0.9 g/kg but ≥ 20% of kcal; carbs the rest.
+Mifflin–St Jeor); kcal by goal; protein by g/kg of body weight; fat by g/kg (0.9, 0.7 when cutting) but ≥ 20% of kcal; carbs the rest.
 Intake: the coach's estimate on each meal photo ("Estimado: ~650 kcal · proteína ~32 g · …"), summed per day. A day
 is complete with ≥ 3 meals that carry a kcal estimate; only complete days enter the averages.
 """
@@ -22,7 +22,8 @@ from . import service as body
 
 GOAL_KCAL_FACTOR = {"fat_loss": 0.80, "recomp": 1.00, "health": 1.00, "strength": 1.05, "hypertrophy": 1.10}
 GOAL_PROTEIN_G_PER_KG = {"fat_loss": 2.2, "recomp": 2.0, "hypertrophy": 1.8, "strength": 1.8, "health": 1.4}
-FAT_G_PER_KG = 0.9
+# less fat when cutting, so the deficit doesn't come all out of the carbs a lifter trains on
+GOAL_FAT_G_PER_KG = {"fat_loss": 0.7, "recomp": 0.9, "health": 0.9, "strength": 0.9, "hypertrophy": 0.9}
 FAT_MIN_KCAL_SHARE = 0.20
 MEALS_PER_DAY = 4
 COMPLETE_MEALS = 3
@@ -39,7 +40,7 @@ def compute_targets(weight_kg: float, goal: str, tdee: float) -> dict[str, int]:
     goal = goal if goal in GOAL_KCAL_FACTOR else "recomp"
     kcal = tdee * GOAL_KCAL_FACTOR[goal]
     protein = GOAL_PROTEIN_G_PER_KG[goal] * weight_kg
-    fat = max(FAT_G_PER_KG * weight_kg, FAT_MIN_KCAL_SHARE * kcal / 9)
+    fat = max(GOAL_FAT_G_PER_KG[goal] * weight_kg, FAT_MIN_KCAL_SHARE * kcal / 9)
     carbs = max(kcal - 4 * protein - 9 * fat, 0) / 4
     return {"kcal": _round_to(kcal, 50), "protein_g": _round_to(protein, 5), "carbs_g": _round_to(carbs, 5),
             "fat_g": _round_to(fat, 5), "protein_per_meal_g": _round_to(protein / MEALS_PER_DAY, 5)}

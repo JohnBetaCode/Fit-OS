@@ -59,8 +59,9 @@ def _est(kcal: int, p: int, c: int, f: int) -> str:
 def test_targets_by_goal():
     assert nutrition.compute_targets(80, "recomp", 2400) == {
         "kcal": 2400, "protein_g": 160, "carbs_g": 280, "fat_g": 70, "protein_per_meal_g": 40}
+    # cutting: less fat per kilo (0.7 g) so the deficit doesn't come all out of the carbs
     assert nutrition.compute_targets(80, "fat_loss", 2400) == {
-        "kcal": 1900, "protein_g": 175, "carbs_g": 140, "fat_g": 70, "protein_per_meal_g": 45}
+        "kcal": 1900, "protein_g": 175, "carbs_g": 180, "fat_g": 55, "protein_per_meal_g": 45}
     # fat never below 20% of kcal
     assert nutrition.compute_targets(50, "hypertrophy", 3000)["fat_g"] == 75
     # an unknown goal is treated as recomposition
@@ -161,6 +162,19 @@ def test_nutrition_page_shows_targets_today_and_meals(db, vault):
     assert 'id="hoy"' in html and "1 comida" in html and "Incompleto" in html
     assert 'id="semana"' in html and 'id="comidas"' in html and 'class="meal-card' in html
     assert "45 g" in html and "38 g" in html  # the card shows carbs and fat
+    assert "grasa 0.9 g por kilo" in html
+
+
+def test_nutrition_page_says_the_goal_fat_per_kilo(db, vault):
+    on = local_today()
+    _person(db, on)
+    prof = body.get_profile(db)
+    prof.onboarded, prof.primary_goal = True, "fat_loss"
+    _wearable(db, on, {on - timedelta(days=i): 2400 for i in range(1, 7)})
+    db.commit()
+    with TestClient(app) as c:
+        html = c.get("/nutricion").text
+    assert "grasa 0.7 g por kilo" in html and "grasa 0.9 g" not in html
 
 
 def test_nutrition_page_without_data_explains_how(db):

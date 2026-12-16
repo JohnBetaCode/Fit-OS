@@ -148,9 +148,9 @@ EN: dict[str, str] = {
         "Expenditure: {kcal} kcal a day, your scale's basal metabolism × activity.",
     "Gasto: {kcal} kcal al día, fórmula con peso, estatura y edad × actividad.":
         "Expenditure: {kcal} kcal a day, a formula with weight, height and age × activity.",
-    "Meta: {goal}. Proteína {gkg} g por kilo de tu peso ({kg} kg, {day}), grasa 0.9 g por kilo y carbohidratos el "
-    "resto: unos {meal} g de proteína por comida.":
-        "Goal: {goal}. Protein {gkg} g per kilo of your weight ({kg} kg, {day}), fat 0.9 g per kilo and carbs the "
+    "Meta: {goal}. Proteína {gkg} g por kilo de tu peso ({kg} kg, {day}), grasa {fkg} g por kilo y carbohidratos "
+    "el resto: unos {meal} g de proteína por comida.":
+        "Goal: {goal}. Protein {gkg} g per kilo of your weight ({kg} kg, {day}), fat {fkg} g per kilo and carbs the "
         "rest: about {meal} g of protein per meal.",
     "Registra tu peso (y conecta un reloj en Integraciones, o completa estatura y fecha de nacimiento en tu Perfil) "
     "para calcular tus metas.":

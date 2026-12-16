@@ -31,7 +31,9 @@ def nutrition_page(request: Request, db: Session = Depends(get_db)):
     today = local_today()
     goal = body.get_profile(db).primary_goal
     per_kg = nutrition.GOAL_PROTEIN_G_PER_KG.get(goal, nutrition.GOAL_PROTEIN_G_PER_KG["recomp"])
+    fat_kg = nutrition.GOAL_FAT_G_PER_KG.get(goal, nutrition.GOAL_FAT_G_PER_KG["recomp"])
     return render(request, "nutrition.html", "nutricion", targets=nutrition.targets(db, today),
                   intake=nutrition.days(db, today, today)[0], week=nutrition.week(db, today),
                   meal_days=meal_days(db), today=today, complete_meals=nutrition.COMPLETE_MEALS,
-                  goal_label=body.label("goal", goal), protein_per_kg=f"{per_kg:g}")
+                  goal_label=body.label("goal", goal), protein_per_kg=f"{per_kg:g}",
+                  fat_per_kg=f"{fat_kg:g}")

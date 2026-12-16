@@ -18,7 +18,7 @@
       <p>{% if targets.tdee_source == "wearable" %}{{ _("Gasto: {kcal} kcal al día, promedio de tu reloj ({n} días).", kcal=targets.tdee, n=targets.tdee_days) }}
         {% elif targets.tdee_source == "scale_bmr" %}{{ _("Gasto: {kcal} kcal al día, metabolismo basal de tu báscula × actividad.", kcal=targets.tdee) }}
         {% else %}{{ _("Gasto: {kcal} kcal al día, fórmula con peso, estatura y edad × actividad.", kcal=targets.tdee) }}{% endif %}</p>
-      <p>{{ _("Meta: {goal}. Proteína {gkg} g por kilo de tu peso ({kg} kg, {day}), grasa 0.9 g por kilo y carbohidratos el resto: unos {meal} g de proteína por comida.", goal=goal_label, gkg=protein_per_kg, kg=targets.weight_kg|kg, day=fmt_date(targets.weight_on), meal=targets.protein_per_meal_g) }}</p>
+      <p>{{ _("Meta: {goal}. Proteína {gkg} g por kilo de tu peso ({kg} kg, {day}), grasa {fkg} g por kilo y carbohidratos el resto: unos {meal} g de proteína por comida.", goal=goal_label, gkg=protein_per_kg, fkg=fat_per_kg, kg=targets.weight_kg|kg, day=fmt_date(targets.weight_on), meal=targets.protein_per_meal_g) }}</p>
     </div>
   </section>
   {% else %}
