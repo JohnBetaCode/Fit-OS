@@ -316,7 +316,7 @@ async def test_progress_captions_never_reach_the_coach(fake_wa, fake_llm):
 
 
 @pytest.mark.parametrize(("caption", "rows", "last"), [
-    ("", [("body", None, None)], "📸 Foto de progreso guardada (1 este mes)"),
+    ("", [], "No pude clasificar la foto"),  # no caption: the coach was to decide, so no guess (not progress)
     ("almuerzo", [("meal", None, "almuerzo")], "🍽️ Comida guardada (1 este mes)"),
     ("que es esto", [], "Guardo fotos de progreso (sin texto o con *progreso*)")])
 @pytest.mark.usefixtures("world")
@@ -333,9 +333,11 @@ async def test_a_failed_coach_files_by_caption(fake_wa, fake_llm, monkeypatch, c
 
 @pytest.mark.usefixtures("world")
 async def test_a_refused_picture_is_filed_by_caption(fake_wa, fake_llm):
-    fake_llm.script = [llm_mod.fake_message([], stop_reason="refusal")]
-    await _picture(fake_wa, "")
-    assert _rows() == [("body", None, None)]
+    fake_llm.script = [llm_mod.fake_message([], stop_reason="refusal") for _ in range(2)]
+    await _picture(fake_wa, "almuerzo")
+    assert _rows() == [("meal", None, "almuerzo")]
+    await _picture(fake_wa, "", "P2")
+    assert _rows() == [("meal", None, "almuerzo")] and fake_wa.sent[-1].text.startswith("No pude clasificar")
 
 
 @pytest.mark.usefixtures("world")
@@ -421,10 +423,10 @@ async def test_a_crash_in_the_coach_still_files_the_picture(fake_wa, fake_llm, m
         raise OSError("disk")
 
     monkeypatch.setattr(agent, "coach_turn", crash)
-    await _picture(fake_wa, "")
+    await _picture(fake_wa, "cena")
     texts = [s.text for s in fake_wa.sent]
-    assert _rows() == [("body", None, None)]
-    assert any("falló la llamada a Claude" in t for t in texts) and texts[-1].startswith("📸 Foto de progreso")
+    assert _rows() == [("meal", None, "cena")]
+    assert any("falló la llamada a Claude" in t for t in texts) and texts[-1].startswith("🍽️ Comida guardada")
 
 
 @pytest.mark.usefixtures("world")
@@ -556,3 +558,38 @@ def test_empty_strings_and_zero_mean_none(db):
     plan, _ws = _live(db)
     out = tools.run(db, "add_exercise", {"exercise_id": "crunch", "weight_kg": 0})
     assert "kg" not in out["summary"]
+
+
+# The API compiles the strict schemas into one grammar and refuses it past a size it doesn't publish
+# (live 400 "compiled grammar is too large", 2026-12-19): 4183 chars of strict schemas were refused, 3609
+# passed, the 3202 before the photo tools ran for weeks. The photo tools are checked by their handlers instead.
+STRICT_SCHEMA_BUDGET = 3300
+
+
+def test_strict_tool_schemas_stay_under_the_grammar_budget():
+    size = sum(len(json.dumps(t["input_schema"])) for t in tools.TOOLS if t.get("strict"))
+    assert size <= STRICT_SCHEMA_BUDGET, size
+
+
+@pytest.mark.parametrize("args", [{"photo_id": "abc", "kind": "meal"}, {"photo_id": [1], "kind": "meal"},
+                                  {"kind": "meal"}])
+@pytest.mark.usefixtures("world")
+def test_photo_tools_refuse_a_loose_photo_id(db, args):
+    with pytest.raises(tools.ToolError):
+        tools.run(db, "file_photo", args)
+    with pytest.raises(tools.ToolError):
+        tools.run(db, "set_meal_estimate", {**MEAL, **args})
+
+
+@pytest.mark.usefixtures("world")
+async def test_a_failed_turn_logs_why(fake_llm, monkeypatch, caplog):
+    await agent.coach_turn("hola")
+
+    async def refuse(purpose, **kw):
+        raise _BadRequest("compiled grammar is too large")
+
+    monkeypatch.setattr(fake_llm, "chat", refuse)
+    _reply, failed = await agent.coach_turn("¿y ahora?")
+    assert failed
+    logged = [r.getMessage() + (str(r.exc_info[1]) if r.exc_info else "") for r in caplog.records]
+    assert sum("compiled grammar is too large" in m for m in logged) == 2, logged  # the first call and the retry

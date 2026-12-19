@@ -125,6 +125,8 @@ EN: dict[str, str] = {
         "*progress* it goes straight to progress photos",
     "📏 Anotado: {items}": "📏 Logged: {items}",
     "Esto no parece real: {items}": "This doesn't look real: {items}",
+    "No pude clasificar la foto (falló el coach). Reenvíala con *comida* o *progreso*.":
+        "I couldn't sort the picture (the coach failed). Send it again with *meal* or *progress*.",
     "Guardo fotos de progreso (sin texto o con *progreso*) y de comidas (con *comida*).":
         "I keep progress photos (no caption or *progress*) and meal photos (with *meal*).",
     "🍽️ Comida guardada ({n} este mes).": "🍽️ Meal saved ({n} this month).",

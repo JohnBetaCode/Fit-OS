@@ -538,6 +538,10 @@ Before writing this module, the implementer loads the `claude-api` skill (the 5.
 - `tool_choice` `any`/`tool` returns 400: use `auto` and let the prompt say when to use each tool.
 - No prefill and no `temperature`.
 - `strict` schemas: `additionalProperties: false`, every property in `required` and no `minimum`/`maximum`; limits are validated in code.
+  The API compiles all strict schemas of a request into one grammar and refuses it (400 "compiled grammar is too
+  large") past a size it doesn't publish, and refuses more than 16 union-typed parameters: only the writes are
+  strict, minus the photo tools (`file_photo`, `set_meal_estimate`), whose handlers check every field. A test keeps
+  the strict schemas under a size budget.
 - **Always check `stop_reason` before reading `content`** (`refusal`, `max_tokens`).
 - On Opus enable `fallbacks="default"` (beta `server-side-fallback-2026-07-01`, via `client.beta.messages`). Haiku has no server fallback: a refusal is treated as "didn't understand".
 - Models via `.env` (`LLM_COACH_MODEL`, `LLM_FAST_MODEL`). `LLM_MODE=off` leaves the app fully functional in deterministic mode.
@@ -587,7 +591,9 @@ Phase 1 (coach v0) includes the read tools plus `propose_session`, `swap_exercis
 - **Pictures**: a WhatsApp picture is saved first (unfiled, `inbox`) and the thread stores a reference to it
   (`{"type": "image", "source": {"type": "fitos_photo", "photo_id": N}}`), expanded on every send into the same
   base64 JPEG (a cached copy, longest edge 1568 px), so the resent history stays identical. A deleted picture
-  becomes a fixed text. If the call fails or is refused, the caption rule files the picture.
+  becomes a fixed text. If the call fails or is refused, the caption rule files the picture; one with no
+  caption is dropped and the person asked to send it again with a word (a guess would put meals among the
+  progress photos).
 - **Dynamic context**: never in `system`. After the user's first message in the thread, a `role: "system"` message is appended with the "card" (date, profile summary, program, today's plan); when the session state changes another short one is appended, always right after that turn's user message (the API requires it to follow a `user` and be last or precede an `assistant`). They are never deleted.
 - **Prompt caching**: order `tools → system → messages`; `cache_control: {type: "ephemeral"}` on the static `system` block (rules and Spanish formatting, ~1.5–3k tokens; the minimum cacheable size on 5.5 models is 512) and automatic caching at the end of the conversation. `llm_calls` records `cache_read_input_tokens`; if it is 0 on a thread's second turn, there is a silent invalidator (a date in `system`, tools in a different order).
 - **Safety**:

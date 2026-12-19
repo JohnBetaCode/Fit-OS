@@ -67,8 +67,10 @@ commands in **both languages whatever the setting**: `busy` and `ocupada` do the
    unclear gets a question back and stays unfiled (`fitos photos list --kind inbox`). Corrections go by chat
    ("it was 200 g", "that was yesterday"). A caption with `progress` / `progreso` anywhere, a pose word alone
    (`front` / `frente`, `side` / `perfil`, `back` / `espalda`) or just `photo` / `foto` (punctuation doesn't
-   matter) skips the coach and saves a progress photo on the server. With the coach off, or if a call fails, the caption decides as before: no caption or a
-   progress word → progress photo, a meal word (`comida`, `almuerzo`…) → meal, anything else isn't kept.
+   matter) skips the coach and saves a progress photo on the server. With the coach off, the caption decides as
+   before: no caption or a progress word → progress photo, a meal word (`comida`, `almuerzo`…) → meal, anything
+   else isn't kept. If the coach fails, the same rule applies, except that a picture with no caption isn't kept
+   (the coach was meant to decide): send it again with `meal` / `comida` or `progress` / `progreso`.
 
 If you go quiet in the middle of a session Fit-OS nudges you after 45 minutes and closes the session after 90.
 Nothing is sent during quiet hours.

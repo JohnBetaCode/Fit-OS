@@ -225,7 +225,7 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
             if i == 0 and channel == "wa" and len(messages) > 2 and getattr(e, "status_code", None) == 400:
                 # the day's history was refused (an edited prefix: a deleted picture, a new prompt after a
                 # deploy, a turn cut short by a restart): close that thread and run this turn in a fresh one
-                log.warning("coach history refused (%s); starting a fresh thread", type(e).__name__)
+                log.warning("coach history refused (%s: %s); starting a fresh thread", type(e).__name__, e)
                 with session_scope() as db:
                     db.get(ChatThread, tid).closed_at = utcnow()
                     thread = _thread_for(db, channel, None)
@@ -237,6 +237,7 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
                 try:
                     resp = await client.chat("coach_" + channel, **kw)
                 except Exception:  # noqa: BLE001
+                    log.exception("llamada al coach falló también en un hilo nuevo")
                     return _failed_turn(tid)
             else:
                 log.exception("llamada al coach falló")

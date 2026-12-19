@@ -139,6 +139,10 @@ def _unknown_media() -> str:
     return _("Guardo fotos de progreso (sin texto o con *progreso*) y de comidas (con *comida*).")
 
 
+def _unsorted() -> str:
+    return _("No pude clasificar la foto (falló el coach). Reenvíala con *comida* o *progreso*.")
+
+
 def _no_download() -> str:
     return _("No pude bajar la foto: WhatsApp/WAHA no la descargó. Súbela en Progreso.")
 
@@ -227,7 +231,7 @@ async def handle_media(msg_id: int, caption: str, media: dict, wa_id: str | None
 
 async def _media_to_coach(caption: str, media: dict, wa_id: str | None) -> str:
     """Keep the picture unfiled (inbox), let the coach file it and answer; if the coach fails, the caption
-    rule files it so a picture is never silently lost."""
+    rule files it, and a picture with no caption is dropped with a message asking to send it again."""
     from ..body import photos
     from ..coach import agent, pending
     from ..core.models import ProgressPhoto
@@ -262,6 +266,10 @@ async def _media_to_coach(caption: str, media: dict, wa_id: str | None) -> str:
             return "coach"
         if (reply and not failed) or ph is None:
             return "coach"
+        if not photos.clean_words(norm(caption)):  # no caption: the coach was to decide; a guess would put a
+            photos.delete(db, ph)                   # meal among the progress photos (it stays in the chat)
+            enqueue_text(db, _unsorted(), handler="media")
+            return "media_unsorted"
         rule = _caption_rule(caption)
         if rule is None:
             photos.delete(db, ph)

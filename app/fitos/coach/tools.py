@@ -529,7 +529,9 @@ MEAL_DAYS_BACK = 7
 def _photo(db: Session, a: dict):
     from ..core.models import ProgressPhoto
 
-    ph = db.get(ProgressPhoto, int(a.get("photo_id") or 0))
+    pid = a.get("photo_id")  # not a strict tool: "12" is read as 12, anything else finds no photo
+    pid = int(pid) if isinstance(pid, str) and pid.strip().isdigit() else pid
+    ph = db.get(ProgressPhoto, pid) if isinstance(pid, int) and not isinstance(pid, bool) else None
     if ph is None:
         raise ToolError(_("no existe la foto {id}", id=a.get("photo_id")))
     return ph
@@ -714,9 +716,12 @@ KINDS: dict[str, Kind] = {
     "remove_exercise": "change", "move_exercise": "change", "finish_exercise": "change",
     "file_photo": "log", "set_meal_estimate": "log", "get_meals": "read",
 }
-# The API takes at most 20 strict tools: the writes get the schema guarantee, reads are checked by their handlers
+# The API takes at most 20 strict tools and compiles their schemas into one grammar it refuses past an unpublished
+# size (live 400, 2026-12-19): the writes get the schema guarantee, except the photo tools, which like the reads
+# are checked by their handlers (test_strict_tool_schemas_stay_under_the_grammar_budget)
+NOT_STRICT = {"file_photo", "set_meal_estimate"}
 for t in TOOLS:
-    if KINDS[t["name"]] != "read":
+    if KINDS[t["name"]] != "read" and t["name"] not in NOT_STRICT:
         t["strict"] = True
 
 
