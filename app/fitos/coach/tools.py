@@ -36,6 +36,7 @@ def _obj(props: dict, required: list[str] | None = None) -> dict:
 NUL_INT = {"type": ["integer", "null"]}
 NUL_STR = {"type": ["string", "null"]}
 NUL_NUM = {"type": ["number", "null"]}
+PHOTO_KINDS = ("meal", "body", "inbox")
 
 TOOLS: list[dict] = [
     {"name": "get_profile", "description": "Perfil del usuario: datos, objetivo, experiencia, horario, lesiones, "
@@ -98,7 +99,9 @@ TOOLS += [
     {"name": "rest_day", "description": "Marca un día como descanso: si tiene plan sin empezar se salta; si aún no "
      "tiene, se marca para que el mensaje de la mañana no mande plan.", "input_schema": _obj({"date": DATE})},
     {"name": "add_exercise", "description": "Agrega un ejercicio del catálogo al plan de hoy (antes o durante el "
-     "entreno). Usa search_exercises antes para el id.", "input_schema": _obj({"exercise_id": {"type": "string"}})},
+     "entreno), con un peso objetivo opcional en kg (`weight_kg`, p. ej. «agrégame esta máquina con 40 kg»). Usa "
+     "search_exercises antes para el id.",
+     "input_schema": _obj({"exercise_id": {"type": "string"}, "weight_kg": NUL_NUM})},
     {"name": "remove_exercise", "description": "Quita un ejercicio del plan de hoy (durante el entreno queda como "
      "saltado; no si ya tiene series).", "input_schema": _obj({"planned_item_id": {"type": "integer"}})},
     {"name": "move_exercise", "description": "Sube o baja un ejercicio en el orden del plan de hoy.",
@@ -125,6 +128,31 @@ TOOLS += [
      "input_schema": _obj({"rango": {"type": "string", "enum": ["7d", "30d", "90d", "1a", "todo"]}})},
     {"name": "get_composition", "description": "Recomposición de la báscula: grasa y masa magra en kg, su cambio y "
      "el veredicto en el rango, más los últimos 10 pesajes con grasa.", "input_schema": _obj({"days": NUL_INT})},
+]
+
+
+TOOLS += [
+    {"name": "file_photo", "description": "Archiva una foto que llegó por WhatsApp (la ves como «[foto #N]»): "
+     "`meal` (comida, mejor con set_meal_estimate), `body` (foto de progreso del cuerpo; `pose` front/side/back si "
+     "se ve) o `inbox` (sin clasificar: una máquina, una etiqueta, algo que no es comida ni progreso). `note`: "
+     "una nota corta o null.",
+     "input_schema": _obj({"photo_id": {"type": "integer"}, "kind": {"type": "string", "enum": list(PHOTO_KINDS)},
+                           "pose": {"type": ["string", "null"], "enum": ["front", "side", "back", None]},
+                           "note": NUL_STR})},
+    {"name": "set_meal_estimate", "description": "Estima una comida de una foto y la guarda como comida (cuenta en "
+     "Nutrición): nota 0–10 con etiqueta corta (desayuno, almuerzo…), el plato, kcal y gramos de proteína, "
+     "carbohidrato y grasa, qué está bien y qué mejorar. Úsala para toda foto de comida salvo que la persona diga "
+     "otra cosa, y otra vez para corregir (p. ej. «eran 200 g, no 150»). `day` null = el día de la foto; otra "
+     "fecha (hasta 7 días atrás) si la persona dice que fue otro día. Devuelve los totales del día y las metas.",
+     "input_schema": _obj({"photo_id": {"type": "integer"}, "day": {"type": ["string", "null"],
+                                                                     "description": "YYYY-MM-DD"},
+                           "score": {"type": "number"}, "label": {"type": "string"}, "dish": {"type": "string"},
+                           "kcal": {"type": "integer"}, "protein_g": {"type": "integer"},
+                           "carbs_g": {"type": "integer"}, "fat_g": {"type": "integer"},
+                           "good": {"type": "string"}, "improve": {"type": "string"}})},
+    {"name": "get_meals", "description": "Las comidas de un día (null = hoy): id de foto, hora y análisis, más los "
+     "totales del día contra las metas. Para corregir una comida anterior o decir cómo va el día.",
+     "input_schema": _obj({"day": {"type": ["string", "null"], "description": "YYYY-MM-DD"}})},
 ]
 
 
@@ -484,8 +512,85 @@ def add_exercise(db: Session, a: dict) -> dict:
 
     summary = summarize(db, "add_exercise", a)
     plan = _today_plan(db)
+    kg = a.get("weight_kg")
+    if kg is not None and not (isinstance(kg, int | float) and 0 < kg <= 500):
+        raise ToolError(_("peso fuera de rango: {kg}", kg=kg))
     item = _service(lambda: assist.add(db, plan, exercise_id=str(a.get("exercise_id"))))
+    if kg is not None:
+        item.target_weight_kg = float(kg)
     return {"ok": True, "planned_item_id": item.id, "summary": summary}
+
+
+MAX_MEAL_TEXT = 300
+MEAL_DAYS_BACK = 7
+
+
+def _photo(db: Session, a: dict):
+    from ..core.models import ProgressPhoto
+
+    ph = db.get(ProgressPhoto, int(a.get("photo_id") or 0))
+    if ph is None:
+        raise ToolError(_("no existe la foto {id}", id=a.get("photo_id")))
+    return ph
+
+
+def _meal_day(db: Session, day: date) -> dict:
+    from ..body import nutrition
+
+    intake = nutrition.days(db, day, day)[0]
+    t = nutrition.targets(db, day)
+    return {"day_totals": {"meals": intake.meals, "kcal": intake.kcal, "protein_g": intake.protein_g,
+                           "carbs_g": intake.carbs_g, "fat_g": intake.fat_g},
+            "targets": ({"kcal": t.kcal, "protein_g": t.protein_g, "carbs_g": t.carbs_g, "fat_g": t.fat_g}
+                        if t else None)}
+
+
+def file_photo(db: Session, a: dict) -> dict:
+    from ..body import photos
+
+    ph = _photo(db, a)
+    kind, pose = a.get("kind"), a.get("pose")
+    if kind not in PHOTO_KINDS or (pose is not None and (kind != "body" or pose not in photos.POSES)):
+        raise ToolError(_("tipo de foto no válido: {kind}", kind=kind))
+    photos.update(db, ph, kind=kind, pose=pose or "")
+    if a.get("note") is not None:
+        ph.note = str(a["note"]).strip()[:500] or None
+    return {"ok": True, "photo_id": ph.id, "kind": ph.kind}
+
+
+def set_meal_estimate(db: Session, a: dict) -> dict:
+    from ..body import photos
+
+    ph = _photo(db, a)
+    day = ph.taken_on if a.get("day") is None else _day(a.get("day"), "day")
+    if day > local_today() or day < local_today() - timedelta(days=MEAL_DAYS_BACK):
+        raise ToolError(_("día fuera de rango: {day}", day=day.isoformat()))
+    nums = {"score": (0, 10), "kcal": (0, 5000), "protein_g": (0, 500), "carbs_g": (0, 500), "fat_g": (0, 500)}
+    for k, (lo, hi) in nums.items():
+        v = a.get(k)
+        if not isinstance(v, int | float) or isinstance(v, bool) or not lo <= v <= hi:
+            raise ToolError(_("{field} fuera de rango: {value}", field=k, value=v))
+    texts = {k: str(a.get(k) or "").strip() for k in ("label", "dish", "good", "improve")}
+    if any(len(v) > MAX_MEAL_TEXT for v in texts.values()) or not texts["dish"]:
+        raise ToolError(_("texto de la comida vacío o demasiado largo"))
+    analysis = photos.format_estimate(score=a["score"], kcal=int(a["kcal"]), protein_g=int(a["protein_g"]),
+                                      carbs_g=int(a["carbs_g"]), fat_g=int(a["fat_g"]), **texts)
+    photos.update(db, ph, kind="meal", analysis=analysis)
+    ph.taken_on = day
+    db.flush()
+    return {"ok": True, "photo_id": ph.id, "day": day.isoformat(), "analysis": ph.analysis, **_meal_day(db, day)}
+
+
+def get_meals(db: Session, a: dict) -> dict:
+    from ..core.models import ProgressPhoto
+    from ..core.timeutil import to_local
+
+    day = local_today() if a.get("day") is None else _day(a.get("day"), "day")
+    rows = db.scalars(select(ProgressPhoto).where(ProgressPhoto.kind == "meal", ProgressPhoto.taken_on == day)
+                      .order_by(ProgressPhoto.created_at, ProgressPhoto.id)).all()
+    meals = [{"photo_id": ph.id, "time": to_local(ph.created_at).strftime("%H:%M") if ph.created_at else None,
+              "analysis": ph.analysis} for ph in rows]
+    return {"day": day.isoformat(), "meals": meals, **_meal_day(db, day)}
 
 
 def remove_exercise(db: Session, a: dict) -> dict:
@@ -554,6 +659,9 @@ def summarize(db: Session, name: str, a: dict) -> str:
         return _("Plan del {day}: {focus}, {n} ejercicios", day=day("date"), focus=a.get("focus") or "",
                  n=len(a.get("items") or []))
     if name == "add_exercise":
+        if a.get("weight_kg") is not None:
+            return _("Agregar {name} al plan de hoy con {kg} kg", name=ex_name("exercise_id"),
+                     kg=f"{a['weight_kg']:g}")
         return _("Agregar {name} al plan de hoy", name=ex_name("exercise_id"))
     if name == "remove_exercise":
         return _("Quitar {name} del plan de hoy", name=item_name())
@@ -581,6 +689,7 @@ HANDLERS: dict[str, Callable[[Session, dict], Any]] = {
     "find_alternatives": find_alternatives, "get_metrics": get_metrics, "get_labs": get_labs,
     "get_body_metrics": get_body_metrics, "swap_exercise": swap_exercise, "log_set": log_set,
     "delete_last_set": delete_last_set, "log_body_weight": log_body_weight,
+    "file_photo": file_photo, "set_meal_estimate": set_meal_estimate, "get_meals": get_meals,
 }
 
 # read: no side effects · log: records what the person just did (runs at once) · change: edits plans or the
@@ -594,6 +703,7 @@ KINDS: dict[str, Kind] = {
     "get_activities": "read", "get_rest_summary": "read", "get_composition": "read", "log_cardio": "log",
     "put_day_plan": "change", "move_plan": "change", "rest_day": "change", "add_exercise": "change",
     "remove_exercise": "change", "move_exercise": "change", "finish_exercise": "change",
+    "file_photo": "log", "set_meal_estimate": "log", "get_meals": "read",
 }
 # The API takes at most 20 strict tools: the writes get the schema guarantee, reads are checked by their handlers
 for t in TOOLS:

@@ -89,3 +89,68 @@ def test_llm_copy_is_a_small_jpeg_made_once(db):
 def test_llm_copy_is_none_without_ffmpeg(db, monkeypatch):
     monkeypatch.setattr(photos.shutil, "which", lambda _n: None)
     assert photos.llm_jpeg(photos.save(db, JPEG, "image/jpeg", kind="inbox")) is None
+
+
+# ── Task 2: coach tools ─────────────────────────────────────────────────────────────────────────────────────
+
+from datetime import timedelta  # noqa: E402
+
+from test_coach_tools import _live  # noqa: E402
+from test_days import world  # noqa: E402, F401 (fixture)
+
+from fitos.coach import tools  # noqa: E402
+from fitos.core.timeutil import local_today  # noqa: E402
+
+MEAL = {"day": None, "score": 7, "label": "almuerzo", "dish": "Arroz con pollo", "kcal": 700, "protein_g": 45,
+        "carbs_g": 80, "fat_g": 20, "good": "Proteína.", "improve": "Más verdura."}
+
+
+def test_meal_estimate_files_writes_and_counts(db):
+    ph = photos.save(db, JPEG, "image/jpeg", kind="inbox")
+    out = tools.run(db, "set_meal_estimate", {**MEAL, "photo_id": ph.id})
+    assert ph.kind == "meal" and photos.meal_card(ph.analysis).kcal == 700
+    assert out["day"] == local_today().isoformat() and out["analysis"] == ph.analysis
+    assert out["day_totals"]["kcal"] == 700 and out["day_totals"]["meals"] == 1
+    again = tools.run(db, "set_meal_estimate", {**MEAL, "photo_id": ph.id, "kcal": 900})  # a correction
+    assert again["day_totals"]["kcal"] == 900 and again["day_totals"]["meals"] == 1
+
+
+def test_meal_estimate_can_move_to_yesterday(db):
+    ph = photos.save(db, JPEG, "image/jpeg", kind="inbox")
+    yday = local_today() - timedelta(days=1)
+    out = tools.run(db, "set_meal_estimate", {**MEAL, "photo_id": ph.id, "day": yday.isoformat()})
+    assert ph.taken_on == yday and out["day"] == yday.isoformat() and out["day_totals"]["kcal"] == 700
+
+
+@pytest.mark.parametrize("bad", [{"kcal": -1}, {"kcal": 9000}, {"protein_g": 900}, {"score": 11},
+                                 {"photo_id": 999}, {"day": "tomorrow"}, {"day": "long-ago"}, {"dish": "x" * 400}])
+def test_meal_estimate_refuses_bad_values(db, bad):
+    ph = photos.save(db, JPEG, "image/jpeg", kind="inbox")
+    when = {"tomorrow": local_today() + timedelta(days=1), "long-ago": local_today() - timedelta(days=8)}
+    if bad.get("day") in when:
+        bad = {"day": when[bad["day"]].isoformat()}
+    with pytest.raises(tools.ToolError):
+        tools.run(db, "set_meal_estimate", {**MEAL, "photo_id": ph.id, **bad})
+    assert ph.kind == "inbox" and ph.analysis is None
+
+
+def test_file_photo_and_get_meals(db):
+    body_ph = photos.save(db, JPEG, "image/jpeg", kind="inbox")
+    meal_ph = photos.save(db, JPEG, "image/jpeg", kind="inbox")
+    tools.run(db, "file_photo", {"photo_id": body_ph.id, "kind": "body", "pose": "front", "note": None})
+    assert (body_ph.kind, body_ph.pose) == ("body", "front")
+    tools.run(db, "set_meal_estimate", {**MEAL, "photo_id": meal_ph.id})
+    out = tools.run(db, "get_meals", {"day": None})
+    assert [m["photo_id"] for m in out["meals"]] == [meal_ph.id] and out["day_totals"]["kcal"] == 700
+    with pytest.raises(tools.ToolError):
+        tools.run(db, "file_photo", {"photo_id": meal_ph.id, "kind": "selfie", "pose": None, "note": None})
+
+
+def test_add_exercise_takes_a_target_weight(world, db):  # noqa: F811
+    plan, _ws = _live(db)
+    out = tools.run(db, "add_exercise", {"exercise_id": "crunch", "weight_kg": 40})
+    added = [i for i in plan.items if i.exercise_id == "crunch"][0]
+    assert added.target_weight_kg == 40 and "40" in out["summary"]
+    for bad in (0, 600):
+        with pytest.raises(tools.ToolError):
+            tools.run(db, "add_exercise", {"exercise_id": "db_curl", "weight_kg": bad})

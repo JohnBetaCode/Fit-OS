@@ -185,6 +185,12 @@ EN: dict[str, str] = {
     "no hay sesión activa": "no active session",
     "no hay ejercicio actual": "no current exercise",
     "set fuera de rango: {set}": "set out of range: {set}",
+    "peso fuera de rango: {kg}": "weight out of range: {kg}",
+    "no existe la foto {id}": "there is no photo {id}",
+    "tipo de foto no válido: {kind}": "invalid photo type: {kind}",
+    "día fuera de rango: {day}": "day out of range: {day}",
+    "{field} fuera de rango: {value}": "{field} out of range: {value}",
+    "texto de la comida vacío o demasiado largo": "meal text empty or too long",
     "entre 1 y 10 sets": "between 1 and 10 sets",
     # ── jobs.py ──────────────────────────────────────────────────────────────
     "⚠️ Fit-OS ya no recibe tus mensajes: el webhook de la sesión de WhatsApp desapareció.":
@@ -293,6 +299,7 @@ EN: dict[str, str] = {
     "Descanso": "Rest",
     "(reemplaza «{focus}»)": "(replaces “{focus}”)",
     "Agregar {name} al plan de hoy": "Add {name} to today's plan",
+    "Agregar {name} al plan de hoy con {kg} kg": "Add {name} to today's plan at {kg} kg",
     "Bajar {name} en el orden de hoy": "Move {name} down in today's order",
     "Cambiar {old} por {new}": "Swap {old} for {new}",
     "Dejar el {day} de descanso": "Make {day} a rest day",
