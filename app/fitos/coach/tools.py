@@ -101,7 +101,8 @@ TOOLS += [
     {"name": "add_exercise", "description": "Agrega un ejercicio del catálogo al plan de hoy (antes o durante el "
      "entreno), con un peso objetivo opcional en kg (`weight_kg`, p. ej. «agrégame esta máquina con 40 kg»). Usa "
      "search_exercises antes para el id.",
-     "input_schema": _obj({"exercise_id": {"type": "string"}, "weight_kg": NUL_NUM})},
+     "input_schema": _obj({"exercise_id": {"type": "string"},
+                           "weight_kg": {"type": "number", "description": "kg objetivo; 0 = sin peso"}})},
     {"name": "remove_exercise", "description": "Quita un ejercicio del plan de hoy (durante el entreno queda como "
      "saltado; no si ya tiene series).", "input_schema": _obj({"planned_item_id": {"type": "integer"}})},
     {"name": "move_exercise", "description": "Sube o baja un ejercicio en el orden del plan de hoy.",
@@ -134,18 +135,18 @@ TOOLS += [
 TOOLS += [
     {"name": "file_photo", "description": "Archiva una foto que llegó por WhatsApp (la ves como «[foto #N]»): "
      "`meal` (comida, mejor con set_meal_estimate), `body` (foto de progreso del cuerpo; `pose` front/side/back si "
-     "se ve) o `inbox` (sin clasificar: una máquina, una etiqueta, algo que no es comida ni progreso). `note`: "
-     "una nota corta o null.",
+     "se ve) o `inbox` (sin clasificar: una máquina, una etiqueta, algo que no es comida ni progreso).",
      "input_schema": _obj({"photo_id": {"type": "integer"}, "kind": {"type": "string", "enum": list(PHOTO_KINDS)},
-                           "pose": {"type": ["string", "null"], "description": "front, side, back o null"},
-                           "note": NUL_STR})},
+                           "pose": {"type": "string", "enum": ["front", "side", "back", ""],
+                                    "description": "solo con body; \"\" = no se sabe"},
+                           "note": {"type": "string", "description": "nota corta; \"\" = no cambiarla"}})},
     {"name": "set_meal_estimate", "description": "Estima una comida de una foto y la guarda como comida (cuenta en "
      "Nutrición): nota 0–10 con etiqueta corta (desayuno, almuerzo…), el plato, kcal y gramos de proteína, "
      "carbohidrato y grasa, qué está bien y qué mejorar. Úsala para toda foto de comida salvo que la persona diga "
-     "otra cosa, y otra vez para corregir (p. ej. «eran 200 g, no 150»). `day` null = el día de la foto; otra "
+     "otra cosa, y otra vez para corregir (p. ej. «eran 200 g, no 150»). `day` \"\" = el día de la foto; otra "
      "fecha (hasta 7 días atrás) si la persona dice que fue otro día. Devuelve los totales del día y las metas.",
-     "input_schema": _obj({"photo_id": {"type": "integer"}, "day": {"type": ["string", "null"],
-                                                                     "description": "YYYY-MM-DD"},
+     "input_schema": _obj({"photo_id": {"type": "integer"},
+                           "day": {"type": "string", "description": "YYYY-MM-DD; \"\" = el día de la foto"},
                            "score": {"type": "number"}, "label": {"type": "string"}, "dish": {"type": "string"},
                            "kcal": {"type": "integer"}, "protein_g": {"type": "integer"},
                            "carbs_g": {"type": "integer"}, "fat_g": {"type": "integer"},
@@ -510,7 +511,7 @@ def rest_day(db: Session, a: dict) -> dict:
 def add_exercise(db: Session, a: dict) -> dict:
     from ..training import assist
 
-    kg = a.get("weight_kg")
+    kg = a.get("weight_kg") or None  # 0 (the strict schema's "none") or null: no target weight
     if kg is not None and (isinstance(kg, bool) or not isinstance(kg, int | float) or not 0 < kg <= 500):
         raise ToolError(_("peso fuera de rango: {kg}", kg=kg))
     summary = summarize(db, "add_exercise", a)
@@ -551,13 +552,13 @@ def file_photo(db: Session, a: dict) -> dict:
     ph = _photo(db, a)
     if ph.source != "wa" and ph.kind != "inbox":  # a photo uploaded on the web keeps the kind it was given
         raise ToolError(_("la foto {id} se subió en la web: se clasifica allá", id=ph.id))
-    kind, pose = a.get("kind"), a.get("pose")
+    kind, pose = a.get("kind"), a.get("pose") or None
     if kind not in PHOTO_KINDS:
         raise ToolError(_("tipo de foto no válido: {kind}", kind=kind))
     if pose is not None and (kind != "body" or pose not in photos.POSES):
         raise ToolError(_("pose no válida: {pose} (front, side, back o null, solo con body)", pose=pose))
     photos.update(db, ph, kind=kind, pose=pose if kind == "body" else "")  # body + null keeps a known pose
-    if a.get("note") is not None:
+    if a.get("note"):
         ph.note = str(a["note"]).strip()[:500] or None
     return {"ok": True, "photo_id": ph.id, "kind": ph.kind}
 
@@ -569,7 +570,7 @@ def set_meal_estimate(db: Session, a: dict) -> dict:
     if ph.source != "wa" and ph.kind == "body":  # a web progress photo never turns into a meal by chat
         raise ToolError(_("la foto {id} se subió en la web: se clasifica allá", id=ph.id))
     day = ph.taken_on
-    if a.get("day") is not None:  # moving it: up to 7 days back; correcting it in place works at any age
+    if a.get("day"):  # moving it: up to 7 days back; correcting it in place works at any age
         day = _day(a.get("day"), "day")
         if day > local_today() or day < local_today() - timedelta(days=MEAL_DAYS_BACK):
             raise ToolError(_("día fuera de rango: {day}", day=day.isoformat()))
@@ -593,7 +594,7 @@ def get_meals(db: Session, a: dict) -> dict:
     from ..core.models import ProgressPhoto
     from ..core.timeutil import to_local
 
-    day = local_today() if a.get("day") is None else _day(a.get("day"), "day")
+    day = _day(a.get("day"), "day") if a.get("day") else local_today()
     rows = db.scalars(select(ProgressPhoto).where(ProgressPhoto.kind == "meal", ProgressPhoto.taken_on == day)
                       .order_by(ProgressPhoto.created_at, ProgressPhoto.id)).all()
     meals = [{"photo_id": ph.id, "time": to_local(ph.created_at).strftime("%H:%M") if ph.created_at else None,
@@ -667,7 +668,7 @@ def summarize(db: Session, name: str, a: dict) -> str:
         return _("Plan del {day}: {focus}, {n} ejercicios", day=day("date"), focus=a.get("focus") or "",
                  n=len(a.get("items") or []))
     if name == "add_exercise":
-        if a.get("weight_kg") is not None:
+        if a.get("weight_kg"):
             return _("Agregar {name} al plan de hoy con {kg} kg", name=ex_name("exercise_id"),
                      kg=f"{a['weight_kg']:g}")
         return _("Agregar {name} al plan de hoy", name=ex_name("exercise_id"))

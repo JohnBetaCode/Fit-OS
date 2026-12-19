@@ -151,7 +151,7 @@ def test_add_exercise_takes_a_target_weight(world, db):  # noqa: F811
     out = tools.run(db, "add_exercise", {"exercise_id": "crunch", "weight_kg": 40})
     added = [i for i in plan.items if i.exercise_id == "crunch"][0]
     assert added.target_weight_kg == 40 and "40" in out["summary"]
-    for bad in (0, 600):
+    for bad in (-1, 600):
         with pytest.raises(tools.ToolError):
             tools.run(db, "add_exercise", {"exercise_id": "db_curl", "weight_kg": bad})
 
@@ -527,3 +527,32 @@ def test_export_keeps_unfiled_pictures_apart():
         photos.save(db, JPEG, "image/jpeg", kind="inbox", source="wa")
         names = zipfile.ZipFile(io.BytesIO(export.build_zip(db))).namelist()
     assert [n.split("/", 1)[1] for n in names if "/photos/" in n][0].startswith("photos/unfiled/")
+
+
+def _union_params(node) -> int:
+    """Parameters the API counts against its strict-schema limit: a type array or an anyOf."""
+    if isinstance(node, list):
+        return sum(_union_params(v) for v in node)
+    if not isinstance(node, dict):
+        return 0
+    own = 1 if isinstance(node.get("type"), list) or "anyOf" in node else 0
+    return own + sum(_union_params(v) for v in node.values() if isinstance(v, dict | list))
+
+
+def test_strict_tools_stay_under_the_union_type_limit():
+    n = sum(_union_params(t["input_schema"]["properties"]) for t in tools.TOOLS if t.get("strict"))
+    assert n <= 15, n  # the API refuses more than 16 (live 400, 2026-12-19); keep one spare
+
+
+@pytest.mark.usefixtures("world")
+def test_empty_strings_and_zero_mean_none(db):
+    ph = photos.save(db, JPEG, "image/jpeg", kind="body", pose="back", source="wa", note="semana 2")
+    tools.run(db, "file_photo", {"photo_id": ph.id, "kind": "body", "pose": "", "note": ""})
+    assert (ph.pose, ph.note) == ("back", "semana 2")
+    meal = photos.save(db, JPEG, "image/jpeg", kind="inbox", source="wa")
+    assert tools.run(db, "set_meal_estimate", {**MEAL, "photo_id": meal.id, "day": ""})["day"] == \
+        local_today().isoformat()
+    assert tools.run(db, "get_meals", {"day": ""})["day"] == local_today().isoformat()
+    plan, _ws = _live(db)
+    out = tools.run(db, "add_exercise", {"exercise_id": "crunch", "weight_kg": 0})
+    assert "kg" not in out["summary"]
