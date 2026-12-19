@@ -399,7 +399,7 @@ class ProgressPhoto(Base):
     note: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str] = mapped_column(String(8), default="web")  # web | wa
     wa_id: Mapped[str | None] = mapped_column(String(128))
-    kind: Mapped[str] = mapped_column(String(8), default="body", server_default="body", index=True)  # body | meal
+    kind: Mapped[str] = mapped_column(String(8), default="body", server_default="body", index=True)  # body | meal | inbox
     pose: Mapped[str | None] = mapped_column(String(8))  # front | side | back (body photos)
     analysis: Mapped[str | None] = mapped_column(Text)
     analyzed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

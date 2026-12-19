@@ -135,8 +135,12 @@ def _log_measurements(db, items: list[tuple[str, float]]) -> str:
     return out
 
 
-UNKNOWN_MEDIA = "Guardo fotos de progreso (sin texto o con *progreso*) y de comidas (con *comida*)."
-NO_DOWNLOAD = "No pude bajar la foto: WhatsApp/WAHA no la descargó. Súbela en Progreso."
+def _unknown_media() -> str:
+    return _("Guardo fotos de progreso (sin texto o con *progreso*) y de comidas (con *comida*).")
+
+
+def _no_download() -> str:
+    return _("No pude bajar la foto: WhatsApp/WAHA no la descargó. Súbela en Progreso.")
 
 
 def _caption_rule(caption: str) -> tuple[str, str | None, str | None] | None:
@@ -165,18 +169,18 @@ async def _download(media: dict) -> tuple[bytes, str] | str:
     mt = (media.get("mimetype") or "").lower()
     if not media.get("url"):
         with session_scope() as db:
-            enqueue_text(db, _(NO_DOWNLOAD), handler="photo")
+            enqueue_text(db, _no_download(), handler="photo")
         return "photo_failed"
     if mt and not mt.startswith("image/"):
         with session_scope() as db:
-            enqueue_text(db, _(UNKNOWN_MEDIA), handler="media")
+            enqueue_text(db, _unknown_media(), handler="media")
         return "media_unknown"
     try:
         data, ctype = await get_client().download(media["url"])
     except WahaError as e:
         log.warning("photo download failed: %s", e)
         with session_scope() as db:
-            enqueue_text(db, _(NO_DOWNLOAD), handler="photo")
+            enqueue_text(db, _no_download(), handler="photo")
         return "photo_failed"
     return data, mt or ctype
 
@@ -205,7 +209,7 @@ async def handle_media(msg_id: int, caption: str, media: dict, wa_id: str | None
     rule = _caption_rule(caption)
     if rule is None:
         with session_scope() as db:
-            enqueue_text(db, _(UNKNOWN_MEDIA), handler="media")
+            enqueue_text(db, _unknown_media(), handler="media")
         return "media_unknown"
     got = await _download(media)
     if isinstance(got, str):
@@ -247,18 +251,21 @@ async def _media_to_coach(caption: str, media: dict, wa_id: str | None) -> str:
         reply, failed = await agent.coach_turn(caption, channel="wa", photo_ids=[pid])
     except Exception:  # noqa: BLE001 — whatever breaks, the picture is filed below and the person told
         log.exception("coach turn with a picture failed")
-        reply, failed = _("Ahora mismo no puedo pensar (falló la llamada a Claude). Los comandos siguen "
-                          "funcionando."), True
+        reply, failed = agent.failure_text(), True
     with session_scope() as db:
         if reply:
             enqueue_text(db, reply, handler="coach")
         ph = db.get(ProgressPhoto, pid)
-        if not (failed or reply is None) or ph is None or ph.kind != "inbox":
+        if ph is not None and ph.kind != "inbox":
+            if not reply:  # the coach filed it without a word: still say where it went
+                enqueue_text(db, _filed_text(db, ph.kind), handler="photo")
+            return "coach"
+        if (reply and not failed) or ph is None:
             return "coach"
         rule = _caption_rule(caption)
         if rule is None:
             photos.delete(db, ph)
-            enqueue_text(db, _(UNKNOWN_MEDIA), handler="media")
+            enqueue_text(db, _unknown_media(), handler="media")
             return "media_unknown"
         kind, pose, note = rule
         photos.update(db, ph, kind=kind, pose=pose or "")

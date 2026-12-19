@@ -192,6 +192,9 @@ EN: dict[str, str] = {
     "peso fuera de rango: {kg}": "weight out of range: {kg}",
     "no existe la foto {id}": "there is no photo {id}",
     "tipo de foto no válido: {kind}": "invalid photo type: {kind}",
+    "pose no válida: {pose} (front, side, back o null, solo con body)":
+        "invalid pose: {pose} (front, side, back or null, only with body)",
+    "la foto {id} se subió en la web: se clasifica allá": "photo {id} was uploaded on the web: it is filed there",
     "día fuera de rango: {day}": "day out of range: {day}",
     "{field} fuera de rango: {value}": "{field} out of range: {value}",
     "texto de la comida vacío o demasiado largo": "meal text empty or too long",

@@ -225,15 +225,18 @@ def meal_card(analysis: str | None) -> MealCard | None:
 def format_estimate(*, score: float, label: str, dish: str, kcal: int, protein_g: int, carbs_g: int, fat_g: int,
                     good: str, improve: str) -> str:
     """A meal's analysis in the format `meal_card` reads (labels in the person's language)."""
-    sc = f"{score:g}"
-    return "\n".join([
-        _("Nota: {score}/10 · {label}", score=sc, label=label.strip()),
-        _("Plato: {dish}", dish=dish.strip()),
-        _("Estimado: ~{kcal} kcal · proteína ~{protein} g · carbohidrato ~{carbs} g · grasa ~{fat} g.",
-          kcal=kcal, protein=protein_g, carbs=carbs_g, fat=fat_g),
-        _("Bien: {text}", text=good.strip()),
-        _("Mejora: {text}", text=improve.strip()),
-    ])
+    def one(t: str) -> str:  # one line each: a line break could make meal_card read another number
+        return " ".join(str(t).split())
+
+    lines = [_("Nota: {score}/10 · {label}", score=f"{round(float(score), 1):g}", label=one(label)),
+             _("Plato: {dish}", dish=one(dish)),
+             _("Estimado: ~{kcal} kcal · proteína ~{protein} g · carbohidrato ~{carbs} g · grasa ~{fat} g.",
+               kcal=kcal, protein=protein_g, carbs=carbs_g, fat=fat_g)]
+    if one(good):
+        lines.append(_("Bien: {text}", text=one(good)))
+    if one(improve):
+        lines.append(_("Mejora: {text}", text=one(improve)))
+    return "\n".join(lines)
 
 
 def day_score(cards: list[MealCard | None]) -> float | None:

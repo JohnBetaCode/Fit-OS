@@ -159,7 +159,7 @@ def build_zip(db: Session) -> bytes:
         for ph in db.scalars(select(ProgressPhoto).order_by(ProgressPhoto.taken_on)):
             f = photos.file_of(ph)
             if f:
-                z.write(f, f"{root}/photos/{'meals/' if ph.kind == 'meal' else ''}{f.name}")
+                z.write(f, f"{root}/photos/{'meals/' if ph.kind == 'meal' else 'unfiled/' if ph.kind == 'inbox' else ''}{f.name}")
     return buf.getvalue()
 
 

@@ -510,11 +510,11 @@ def rest_day(db: Session, a: dict) -> dict:
 def add_exercise(db: Session, a: dict) -> dict:
     from ..training import assist
 
+    kg = a.get("weight_kg")
+    if kg is not None and (isinstance(kg, bool) or not isinstance(kg, int | float) or not 0 < kg <= 500):
+        raise ToolError(_("peso fuera de rango: {kg}", kg=kg))
     summary = summarize(db, "add_exercise", a)
     plan = _today_plan(db)
-    kg = a.get("weight_kg")
-    if kg is not None and not (isinstance(kg, int | float) and 0 < kg <= 500):
-        raise ToolError(_("peso fuera de rango: {kg}", kg=kg))
     item = _service(lambda: assist.add(db, plan, exercise_id=str(a.get("exercise_id"))))
     if kg is not None:
         item.target_weight_kg = float(kg)
@@ -549,10 +549,14 @@ def file_photo(db: Session, a: dict) -> dict:
     from ..body import photos
 
     ph = _photo(db, a)
+    if ph.source != "wa" and ph.kind != "inbox":  # a photo uploaded on the web keeps the kind it was given
+        raise ToolError(_("la foto {id} se subió en la web: se clasifica allá", id=ph.id))
     kind, pose = a.get("kind"), a.get("pose")
-    if kind not in PHOTO_KINDS or (pose is not None and (kind != "body" or pose not in photos.POSES)):
+    if kind not in PHOTO_KINDS:
         raise ToolError(_("tipo de foto no válido: {kind}", kind=kind))
-    photos.update(db, ph, kind=kind, pose=pose or "")
+    if pose is not None and (kind != "body" or pose not in photos.POSES):
+        raise ToolError(_("pose no válida: {pose} (front, side, back o null, solo con body)", pose=pose))
+    photos.update(db, ph, kind=kind, pose=pose if kind == "body" else "")  # body + null keeps a known pose
     if a.get("note") is not None:
         ph.note = str(a["note"]).strip()[:500] or None
     return {"ok": True, "photo_id": ph.id, "kind": ph.kind}
@@ -562,9 +566,13 @@ def set_meal_estimate(db: Session, a: dict) -> dict:
     from ..body import photos
 
     ph = _photo(db, a)
-    day = ph.taken_on if a.get("day") is None else _day(a.get("day"), "day")
-    if day > local_today() or day < local_today() - timedelta(days=MEAL_DAYS_BACK):
-        raise ToolError(_("día fuera de rango: {day}", day=day.isoformat()))
+    if ph.source != "wa" and ph.kind == "body":  # a web progress photo never turns into a meal by chat
+        raise ToolError(_("la foto {id} se subió en la web: se clasifica allá", id=ph.id))
+    day = ph.taken_on
+    if a.get("day") is not None:  # moving it: up to 7 days back; correcting it in place works at any age
+        day = _day(a.get("day"), "day")
+        if day > local_today() or day < local_today() - timedelta(days=MEAL_DAYS_BACK):
+            raise ToolError(_("día fuera de rango: {day}", day=day.isoformat()))
     nums = {"score": (0, 10), "kcal": (0, 5000), "protein_g": (0, 500), "carbs_g": (0, 500), "fat_g": (0, 500)}
     for k, (lo, hi) in nums.items():
         v = a.get(k)

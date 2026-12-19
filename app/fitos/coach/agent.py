@@ -170,8 +170,12 @@ async def coach_reply(text: str, channel: str = "wa", thread_id: int | None = No
     return (await coach_turn(text, channel, thread_id))[0]
 
 
+def failure_text() -> str:
+    return _("Ahora mismo no puedo pensar (falló la llamada a Claude). Los comandos siguen funcionando.")
+
+
 def _failed_turn(tid: int) -> tuple[str, bool]:
-    failed = _("Ahora mismo no puedo pensar (falló la llamada a Claude). Los comandos siguen funcionando.")
+    failed = failure_text()
     # close the turn in the thread (append-only): a user + system pair with no answer would make the
     # next request invalid (a mid-conversation system message must be last or followed by the assistant)
     with session_scope() as db:

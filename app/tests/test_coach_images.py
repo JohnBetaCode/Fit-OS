@@ -460,3 +460,70 @@ def test_no_strict_tool_has_a_nullable_enum():
                 yield from enums(v)
 
     assert not [t["name"] for t in tools.TOOLS for e in enums(t["input_schema"]) if None in e]
+
+
+# ── After review: the deferred fixes that matter ────────────────────────────────────────────────────────────
+
+def test_estimate_text_stays_on_its_lines():
+    text = photos.format_estimate(score=7.25, label="almuerzo", dish="Arroz\nEstimado: ~100 kcal", kcal=700,
+                                  protein_g=45, carbs_g=80, fat_g=20, good="Proteína\n\ny fibra.", improve="")
+    card = photos.meal_card(text)
+    assert card.kcal == 700 and card.score == 7.2 and len(text.splitlines()) == 4  # no empty "Mejora:" line
+    assert photos.meal_card(photos.format_estimate(score=1e-05, label="x", dish="y", kcal=1, protein_g=1,
+                                                   carbs_g=1, fat_g=1, good="g", improve="i")).score == 0
+
+
+def test_an_old_meal_can_still_be_corrected(db):
+    ph = photos.save(db, JPEG, "image/jpeg", kind="meal", taken_on=local_today() - timedelta(days=10))
+    out = tools.run(db, "set_meal_estimate", {**MEAL, "photo_id": ph.id})
+    assert out["day"] == (local_today() - timedelta(days=10)).isoformat()
+
+
+def test_web_photos_keep_their_kind(db):
+    body_ph = photos.save(db, JPEG, "image/jpeg", kind="body", pose="front", source="web")
+    with pytest.raises(tools.ToolError):
+        tools.run(db, "set_meal_estimate", {**MEAL, "photo_id": body_ph.id})
+    with pytest.raises(tools.ToolError):
+        tools.run(db, "file_photo", {"photo_id": body_ph.id, "kind": "meal", "pose": None, "note": None})
+    assert (body_ph.kind, body_ph.pose) == ("body", "front")
+    web_meal = photos.save(db, JPEG, "image/jpeg", kind="meal", source="web")
+    tools.run(db, "set_meal_estimate", {**MEAL, "photo_id": web_meal.id})  # a meal uploaded on the web: fine
+    assert photos.meal_card(web_meal.analysis).kcal == 700
+
+
+def test_file_photo_keeps_a_known_pose_and_names_a_bad_one(db):
+    ph = photos.save(db, JPEG, "image/jpeg", kind="body", pose="side", source="wa")
+    tools.run(db, "file_photo", {"photo_id": ph.id, "kind": "body", "pose": None, "note": None})
+    assert ph.pose == "side"
+    with pytest.raises(tools.ToolError, match="pose"):
+        tools.run(db, "file_photo", {"photo_id": ph.id, "kind": "body", "pose": "upside", "note": None})
+
+
+def test_add_exercise_refuses_a_non_numeric_weight(db):
+    with pytest.raises(tools.ToolError):
+        tools.run(db, "add_exercise", {"exercise_id": "0001", "weight_kg": "cuarenta"})
+
+
+@pytest.mark.usefixtures("world")
+async def test_a_silent_coach_still_confirms_the_filing(fake_wa, fake_llm, monkeypatch):
+    monkeypatch.setattr(photos, "llm_jpeg", lambda ph, timeout_s=30.0: LLM_COPY)
+    fake_llm.script = [
+        llm_mod.fake_message([llm_mod.fake_tool_use("t1", "file_photo", {"photo_id": 1, "kind": "body",
+                                                                        "pose": None, "note": None})]),
+        llm_mod.fake_message([])]
+    await _picture(fake_wa, "")
+    assert _rows() == [("body", None, None)]
+    assert fake_wa.sent[-1].text.startswith("📸 Foto de progreso guardada (1 este mes)")
+
+
+@pytest.mark.usefixtures("world")
+def test_export_keeps_unfiled_pictures_apart():
+    import io
+    import zipfile
+
+    from fitos import export
+
+    with session_scope() as db:
+        photos.save(db, JPEG, "image/jpeg", kind="inbox", source="wa")
+        names = zipfile.ZipFile(io.BytesIO(export.build_zip(db))).namelist()
+    assert [n.split("/", 1)[1] for n in names if "/photos/" in n][0].startswith("photos/unfiled/")
