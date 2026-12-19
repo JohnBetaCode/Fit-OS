@@ -65,6 +65,28 @@ async def test_coach_history_is_append_only(world, fake_llm):
     assert second[: len(first)] == first  # el prefijo no se edita
 
 
+def _system_rule_holds(messages: list[dict]) -> bool:
+    """The API's rule for a mid-conversation system message: the last entry, or followed by an assistant turn."""
+    return all(m["role"] != "system" or i == len(messages) - 1 or messages[i + 1]["role"] == "assistant"
+               for i, m in enumerate(messages))
+
+
+async def test_a_failed_call_does_not_break_the_next_turn(world, fake_llm, monkeypatch):
+    real_chat = fake_llm.chat
+
+    async def fail_once(purpose, **kw):
+        monkeypatch.setattr(fake_llm, "chat", real_chat)
+        raise RuntimeError("400 from the API")
+
+    monkeypatch.setattr(fake_llm, "chat", fail_once)
+    first = await agent.coach_reply("hola", channel="wa")
+    assert "Claude" in first  # the "can't think right now" reply
+    await agent.coach_reply("¿y hoy?", channel="wa")
+    sent = fake_llm.calls[-1]["messages"]
+    assert _system_rule_holds(sent)
+    assert sent[-2]["content"][0]["text"] == "¿y hoy?"
+
+
 async def test_coach_off_returns_none(world):
     assert await agent.coach_reply("hola") is None
 

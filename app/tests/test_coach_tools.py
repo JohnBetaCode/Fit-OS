@@ -15,6 +15,13 @@ def test_every_tool_has_a_kind_and_a_handler():
     assert set(tools.KINDS.values()) <= {"read", "log", "change"}
 
 
+def test_strict_tools_stay_within_the_api_limit():
+    # the Messages API answers 400 "Too many strict tools" above 20; writes need strict, reads are checked here
+    strict = {t["name"] for t in tools.TOOLS if t.get("strict")}
+    assert len(strict) <= 20
+    assert {n for n, k in tools.KINDS.items() if k in ("log", "change")} <= strict
+
+
 def test_specs_filter_by_kind():
     reads = {t["name"] for t in tools.specs({"read"})}
     assert "get_profile" in reads and "swap_exercise" not in reads

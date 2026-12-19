@@ -1,6 +1,6 @@
 """Tools del coach (design §8.3, coach v0). Lectura libre; escritura solo validada y auditada.
-Esquemas `strict`: `additionalProperties: false`, todo en `required` (los opcionales aceptan null), sin
-min/max (los límites se validan aquí)."""
+Esquemas `additionalProperties: false`, todo en `required` (los opcionales aceptan null), sin min/max (los
+límites se validan aquí). `strict` solo en las de escritura: the API takes at most 20 strict tools."""
 
 from __future__ import annotations
 
@@ -126,8 +126,6 @@ TOOLS += [
     {"name": "get_composition", "description": "Recomposición de la báscula: grasa y masa magra en kg, su cambio y "
      "el veredicto en el rango, más los últimos 10 pesajes con grasa.", "input_schema": _obj({"days": NUL_INT})},
 ]
-for t in TOOLS:
-    t["strict"] = True
 
 
 def _ex_brief(ex: Exercise) -> dict:
@@ -597,6 +595,10 @@ KINDS: dict[str, Kind] = {
     "put_day_plan": "change", "move_plan": "change", "rest_day": "change", "add_exercise": "change",
     "remove_exercise": "change", "move_exercise": "change", "finish_exercise": "change",
 }
+# The API takes at most 20 strict tools: the writes get the schema guarantee, reads are checked by their handlers
+for t in TOOLS:
+    if KINDS[t["name"]] != "read":
+        t["strict"] = True
 
 
 def specs(kinds: set[str] | None = None) -> list[dict]:

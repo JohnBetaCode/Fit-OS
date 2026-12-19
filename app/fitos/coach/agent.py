@@ -160,7 +160,12 @@ async def coach_reply(text: str, channel: str = "wa", thread_id: int | None = No
             resp = await client.chat("coach_" + channel, **kw)
         except Exception:  # noqa: BLE001
             log.exception("llamada al coach falló")
-            return _("Ahora mismo no puedo pensar (falló la llamada a Claude). Los comandos siguen funcionando.")
+            failed = _("Ahora mismo no puedo pensar (falló la llamada a Claude). Los comandos siguen funcionando.")
+            # close the turn in the thread (append-only): a user + system pair with no answer would make the
+            # next request invalid (a mid-conversation system message must be last or followed by the assistant)
+            with session_scope() as db:
+                _append(db, db.get(ChatThread, tid), "assistant", [{"type": "text", "text": failed}], visible=failed)
+            return failed
         if resp.stop_reason == "refusal":
             return _("Eso no lo puedo responder. Pregúntame sobre tu entrenamiento, tu plan o tus exámenes.")
         content = [_block_dict(b) for b in resp.content]
