@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import unicodedata
@@ -143,7 +144,7 @@ def _caption_rule(caption: str) -> tuple[str, str | None, str | None] | None:
     almuerzo...) nor a progress photo (no caption, a progress word, a pose word: frente/perfil/espalda)."""
     from ..body import photos
 
-    words = norm(caption)
+    words = photos.clean_words(norm(caption))
     kind, pose = photos.caption_kind(words)
     if kind == "meal":
         return kind, pose, caption.strip() or None
@@ -151,7 +152,9 @@ def _caption_rule(caption: str) -> tuple[str, str | None, str | None] | None:
         return kind, pose, None
     first = words.split(" ", 1)
     if first[0] in photos.PHOTO_WORDS and len(first) > 1:
-        return kind, pose, caption.strip().split(" ", 1)[1]
+        return kind, pose, caption.strip().split(None, 1)[-1]
+    if photos.stays_local(words):  # a progress word elsewhere ("mi progreso"): still a progress photo
+        return kind, pose, caption.strip()
     return None
 
 
@@ -222,20 +225,30 @@ async def _media_to_coach(caption: str, media: dict, wa_id: str | None) -> str:
     """Keep the picture unfiled (inbox), let the coach file it and answer; if the coach fails, the caption
     rule files it so a picture is never silently lost."""
     from ..body import photos
-    from ..coach.agent import coach_turn
+    from ..coach import agent, pending
     from ..core.models import ProgressPhoto
 
+    pending.moved_on("wa")  # a picture instead of a yes/no: an ignored proposal is dropped, as for text
     got = await _download(media)
     if isinstance(got, str):
         return got
     with session_scope() as db:
         try:
-            pid = photos.save(db, got[0], got[1], note=caption.strip() or None, source="wa", wa_id=wa_id,
-                              kind="inbox").id
+            ph = photos.save(db, got[0], got[1], note=caption.strip() or None, source="wa", wa_id=wa_id,
+                             kind="inbox")
         except ValueError as e:
             enqueue_text(db, str(e), handler="photo")
             return "photo_failed"
-    reply, failed = await coach_turn(caption, channel="wa", photo_ids=[pid])
+        db.flush()
+        pid = ph.id
+        db.expunge(ph)
+    await asyncio.to_thread(photos.llm_jpeg, ph)  # ffmpeg off the event loop and outside any transaction
+    try:
+        reply, failed = await agent.coach_turn(caption, channel="wa", photo_ids=[pid])
+    except Exception:  # noqa: BLE001 — whatever breaks, the picture is filed below and the person told
+        log.exception("coach turn with a picture failed")
+        reply, failed = _("Ahora mismo no puedo pensar (falló la llamada a Claude). Los comandos siguen "
+                          "funcionando."), True
     with session_scope() as db:
         if reply:
             enqueue_text(db, reply, handler="coach")

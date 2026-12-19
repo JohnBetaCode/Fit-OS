@@ -47,10 +47,16 @@ def caption_kind(words: str) -> tuple[str, str | None]:
     return "body", next((POSE_WORDS[t] for t in words.split() if t in POSE_WORDS), None)
 
 
+def clean_words(words: str) -> str:
+    """A normalized caption without punctuation ("¡Progreso!" → "progreso", "check-in" → "check in")."""
+    return " ".join(re.findall(r"\w+", words))
+
+
 def stays_local(words: str) -> bool:
     """Whether a picture with this normalized caption is a progress photo the person marked as such: it then
     stays on the server and never reaches the coach (a progress word anywhere, only pose words, or exactly a
     photo word). Anything else, a bare picture included, may go to the coach."""
+    words = clean_words(words)
     tokens = words.split()
     return (words in PHOTO_WORDS or bool(set(tokens) & PROGRESS_WORDS)
             or bool(tokens) and all(t in POSE_WORDS for t in tokens))

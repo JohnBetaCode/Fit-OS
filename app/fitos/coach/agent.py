@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from ..body import service as body
 from ..core.db import session_scope
 from ..core.models import ChatMessage, ChatThread, PlannedItem, PlannedSession
-from ..core.timeutil import fmt_date, local_today
+from ..core.timeutil import fmt_date, local_today, utcnow
 from ..i18n import _, lang
 from ..training import service as tr
 from . import llm as llm_mod
@@ -170,6 +170,15 @@ async def coach_reply(text: str, channel: str = "wa", thread_id: int | None = No
     return (await coach_turn(text, channel, thread_id))[0]
 
 
+def _failed_turn(tid: int) -> tuple[str, bool]:
+    failed = _("Ahora mismo no puedo pensar (falló la llamada a Claude). Los comandos siguen funcionando.")
+    # close the turn in the thread (append-only): a user + system pair with no answer would make the
+    # next request invalid (a mid-conversation system message must be last or followed by the assistant)
+    with session_scope() as db:
+        _append(db, db.get(ChatThread, tid), "assistant", [{"type": "text", "text": failed}], visible=failed)
+    return failed, True
+
+
 def _user_content(text: str, photo_ids: list[int]) -> tuple[list[dict], str]:
     """What a turn stores: a reference per picture (expanded when sent) plus a line naming it, and what the
     Coach page shows."""
@@ -208,14 +217,26 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
             kw["tool_choice"] = {"type": "none"}
         try:
             resp = await client.chat("coach_" + channel, **kw)
-        except Exception:  # noqa: BLE001
-            log.exception("llamada al coach falló")
-            failed = _("Ahora mismo no puedo pensar (falló la llamada a Claude). Los comandos siguen funcionando.")
-            # close the turn in the thread (append-only): a user + system pair with no answer would make the
-            # next request invalid (a mid-conversation system message must be last or followed by the assistant)
-            with session_scope() as db:
-                _append(db, db.get(ChatThread, tid), "assistant", [{"type": "text", "text": failed}], visible=failed)
-            return failed, True
+        except Exception as e:  # noqa: BLE001
+            if i == 0 and channel == "wa" and len(messages) > 2 and getattr(e, "status_code", None) == 400:
+                # the day's history was refused (an edited prefix: a deleted picture, a new prompt after a
+                # deploy, a turn cut short by a restart): close that thread and run this turn in a fresh one
+                log.warning("coach history refused (%s); starting a fresh thread", type(e).__name__)
+                with session_scope() as db:
+                    db.get(ChatThread, tid).closed_at = utcnow()
+                    thread = _thread_for(db, channel, None)
+                    tid = thread.id
+                    _append(db, thread, "user", content, visible=visible)
+                    _append(db, thread, "system", _ficha(db, channel))
+                    messages = _history(db, thread)
+                kw["messages"] = messages
+                try:
+                    resp = await client.chat("coach_" + channel, **kw)
+                except Exception:  # noqa: BLE001
+                    return _failed_turn(tid)
+            else:
+                log.exception("llamada al coach falló")
+                return _failed_turn(tid)
         if resp.stop_reason == "refusal":
             refused = _("Eso no lo puedo responder. Pregúntame sobre tu entrenamiento, tu plan o tus exámenes.")
             with session_scope() as db:  # closes the turn, as above

@@ -59,14 +59,15 @@ commands in **both languages whatever the setting**: `busy` and `ocupada` do the
    `ayuda` lists commands. Anything Fit-OS doesn't understand is answered with what you can write at that moment. With the coach enabled, anything else is a question for Claude ("how is my bench
    going?", "my shoulder hurts, what should I change today?"), answered in your language.
 
-5. **Photos:** with the coach on, any picture you send goes to the coach, with its caption. Food becomes a meal
+5. **Photos:** with the coach on, any picture you send goes to the coach (it leaves your server for Anthropic's
+   API, like the rest of the chat), with its caption. Food becomes a meal
    with an estimate (score, kcal, protein, carbs, fat) and how the day stands against your targets, unless you
    say otherwise; a body shot becomes a progress photo; a machine with an instruction ("add it at 40 kg" /
    "agrégala con 40 kg") is looked up in the catalog and added to today's plan once you say yes; anything
    unclear gets a question back and stays unfiled (`fitos photos list --kind inbox`). Corrections go by chat
-   ("it was 200 g", "that was yesterday"). A caption with `progress` / `progreso`, a pose word alone (`front` /
-   `frente`, `side` / `perfil`, `back` / `espalda`) or just `photo` / `foto` skips the coach and saves a
-   progress photo. With the coach off, or if a call fails, the caption decides as before: no caption or a
+   ("it was 200 g", "that was yesterday"). A caption with `progress` / `progreso` anywhere, a pose word alone
+   (`front` / `frente`, `side` / `perfil`, `back` / `espalda`) or just `photo` / `foto` (punctuation doesn't
+   matter) skips the coach and saves a progress photo on the server. With the coach off, or if a call fails, the caption decides as before: no caption or a
    progress word → progress photo, a meal word (`comida`, `almuerzo`…) → meal, anything else isn't kept.
 
 If you go quiet in the middle of a session Fit-OS nudges you after 45 minutes and closes the session after 90.

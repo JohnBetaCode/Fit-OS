@@ -356,3 +356,107 @@ def test_the_help_without_the_coach_keeps_the_old_line():
     from fitos.wa.router import help_text
 
     assert "una foto sin texto (o con *progreso*)" in help_text()
+
+
+# ── Final review fixes ──────────────────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("caption", ["progreso!", "progreso.", "progreso:", "progreso, semana 3", "#progreso",
+                                     "(progreso)", "frente.", "foto.", "check-in", "mi progreso"])
+def test_punctuation_never_sends_a_progress_photo(caption):
+    assert photos.stays_local(caption) is True
+
+
+@pytest.mark.usefixtures("world")
+@pytest.mark.parametrize(("caption", "row"), [
+    ("Progreso!", ("body", None, None)), ("Frente.", ("body", "front", None)),
+    ("Progreso, semana 3", ("body", None, "semana 3")), ("mi progreso", ("body", None, "mi progreso"))])
+async def test_punctuated_progress_captions_are_saved_locally(fake_wa, fake_llm, caption, row):
+    await _picture(fake_wa, caption)
+    assert fake_llm.calls == [] and _rows() == [row]
+    assert fake_wa.sent[-1].text.startswith("📸 Foto de progreso guardada")
+
+
+class _BadRequest(Exception):
+    status_code = 400
+
+
+@pytest.mark.usefixtures("world")
+async def test_a_rejected_history_starts_a_fresh_thread(fake_llm, monkeypatch):
+    await agent.coach_turn("hola")
+    real = fake_llm.chat
+    seen = []
+
+    async def picky(purpose, **kw):
+        seen.append(len(kw["messages"]))
+        if len(kw["messages"]) > 2:  # the history from earlier today is refused (e.g. an edited prefix)
+            raise _BadRequest("prefix mismatch")
+        return await real(purpose, **kw)
+
+    monkeypatch.setattr(fake_llm, "chat", picky)
+    reply, failed = await agent.coach_turn("¿y ahora?")
+    assert not failed and "¿y ahora?" in reply and seen == [5, 2]
+    with session_scope() as db:
+        from fitos.core.models import ChatThread
+
+        threads = db.scalars(select(ChatThread).order_by(ChatThread.id)).all()
+        assert [t.closed_at is not None for t in threads] == [True, False]
+        assert [m.role for m in db.scalars(select(ChatMessage).where(ChatMessage.thread_id == threads[1].id)
+                                           .order_by(ChatMessage.seq))] == ["user", "system", "assistant"]
+
+
+@pytest.mark.usefixtures("world")
+async def test_a_picture_drops_a_stale_proposal(fake_wa, fake_llm):
+    from fitos.coach import pending
+
+    with session_scope() as db:
+        pending.add(db, "wa", None, "t0", "rest_day", {"date": local_today().isoformat()}, "Descanso hoy")
+    await _picture(fake_wa, "")
+    with session_scope() as db:
+        assert pending.get(db, "wa") is None
+
+
+@pytest.mark.usefixtures("world")
+async def test_a_crash_in_the_coach_still_files_the_picture(fake_wa, fake_llm, monkeypatch):
+    async def crash(*a, **kw):
+        raise OSError("disk")
+
+    monkeypatch.setattr(agent, "coach_turn", crash)
+    await _picture(fake_wa, "")
+    texts = [s.text for s in fake_wa.sent]
+    assert _rows() == [("body", None, None)]
+    assert any("falló la llamada a Claude" in t for t in texts) and texts[-1].startswith("📸 Foto de progreso")
+
+
+@pytest.mark.usefixtures("world")
+async def test_a_caption_with_a_line_break_does_not_crash(fake_wa):
+    await _picture(fake_wa, "foto\nde la semana")
+    assert _rows() == [("body", None, "de la semana")]
+
+
+@pytest.mark.usefixtures("world")
+async def test_the_claude_copy_is_made_off_the_event_loop(fake_wa, fake_llm, monkeypatch):
+    import threading
+
+    where = []
+
+    def record(ph, timeout_s=30.0):
+        where.append(threading.current_thread() is threading.main_thread())
+        return LLM_COPY
+
+    monkeypatch.setattr(photos, "llm_jpeg", record)
+    await _picture(fake_wa, "")
+    assert where and where[0] is False
+
+
+def test_no_strict_tool_has_a_nullable_enum():
+    def enums(node):
+        if isinstance(node, dict):
+            if "enum" in node:
+                yield node["enum"]
+            for v in node.values():
+                yield from enums(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from enums(v)
+
+    assert not [t["name"] for t in tools.TOOLS for e in enums(t["input_schema"]) if None in e]

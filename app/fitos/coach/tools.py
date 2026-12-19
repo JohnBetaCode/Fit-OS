@@ -137,7 +137,7 @@ TOOLS += [
      "se ve) o `inbox` (sin clasificar: una máquina, una etiqueta, algo que no es comida ni progreso). `note`: "
      "una nota corta o null.",
      "input_schema": _obj({"photo_id": {"type": "integer"}, "kind": {"type": "string", "enum": list(PHOTO_KINDS)},
-                           "pose": {"type": ["string", "null"], "enum": ["front", "side", "back", None]},
+                           "pose": {"type": ["string", "null"], "description": "front, side, back o null"},
                            "note": NUL_STR})},
     {"name": "set_meal_estimate", "description": "Estima una comida de una foto y la guarda como comida (cuenta en "
      "Nutrición): nota 0–10 con etiqueta corta (desayuno, almuerzo…), el plato, kcal y gramos de proteína, "
