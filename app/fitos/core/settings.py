@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -52,9 +53,16 @@ class Settings(BaseSettings):
     llm_mode: Literal["live", "fake", "off"] = "off"
     llm_coach_model: str = "claude-opus-5-5"
     llm_fast_model: str = "claude-haiku-5-5"
+    # server-wide Claude budget a calendar month (all accounts); unset → the one saved on Integrations, or 3
+    llm_monthly_budget_usd: float | None = None
 
     git_sha: str = "dev"
     git_branch: str = ""  # the remote branch whose tip was deployed (ops/server.sh); admins see it in the footer
+
+    @field_validator("llm_monthly_budget_usd", mode="before")
+    @classmethod
+    def _blank_is_unset(cls, v: object) -> object:
+        return None if isinstance(v, str) and not v.strip() else v
 
     @property
     def is_dev(self) -> bool:

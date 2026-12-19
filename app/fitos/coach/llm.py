@@ -6,6 +6,7 @@ activa `fallbacks="default"` (beta `server-side-fallback-2026-07-01`) y siempre 
 from __future__ import annotations
 
 import copy
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -15,12 +16,14 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from ..core import prefs
+from ..core import accounts, prefs, tenancy
 from ..core.db import session_scope
 from ..core.models import LlmCall
 from ..core.settings import get_settings
 from ..core.timeutil import local_now, local_tz
 from ..i18n import _
+
+log = logging.getLogger(__name__)
 
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
@@ -47,7 +50,36 @@ def spent_today_usd() -> float:
         return float(db.scalar(select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0)).where(LlmCall.at >= start)) or 0)
 
 
-VAULT = "anthropic"  # server vault: {"api_key", "mode", "model"} saved by an admin on the Integrations page
+MONTHLY_BUDGET_DEFAULT = 3.0  # USD a calendar month for the whole server, every account together
+_MONTH_TTL_S = 60.0  # a chat turn checks it several times: don't reopen every account's database each time
+_month_cache: dict[str, float] = {}
+
+
+def reset_month_cache() -> None:
+    _month_cache.clear()
+
+
+def spent_month_usd() -> float:
+    """What every account spent on Claude this calendar month (local time). An account whose database can't
+    be read is skipped with a warning: it must never turn the coach off or break a turn."""
+    now = time.monotonic()
+    if _month_cache and now < _month_cache["until"]:
+        return _month_cache["total"]
+    today = local_now()
+    start = datetime(today.year, today.month, 1, tzinfo=local_tz())
+    total = 0.0
+    for acc in accounts.all_accounts():
+        try:
+            with tenancy.as_user(acc.username), session_scope() as db:
+                total += float(db.scalar(
+                    select(func.coalesce(func.sum(LlmCall.cost_usd), 0.0)).where(LlmCall.at >= start)) or 0)
+        except Exception as e:  # noqa: BLE001
+            log.warning("monthly Claude spend: skipped account %s (%s)", acc.username, type(e).__name__)
+    _month_cache.update(total=total, until=now + _MONTH_TTL_S)
+    return total
+
+
+VAULT = "anthropic"  # server vault: {"api_key", "mode", "model", "monthly_budget"} saved by an admin
 WEB_MODES = ("off", "live")
 
 
@@ -55,6 +87,15 @@ def _saved() -> dict:
     from ..integrations import common  # noqa: PLC0415
 
     return common.server_vault_read(VAULT) or {}
+
+
+def monthly_budget() -> float:
+    """LLM_MONTHLY_BUDGET_USD in .env wins; else the amount an admin saved on the web; else the default."""
+    env = get_settings().llm_monthly_budget_usd
+    if env is not None:
+        return float(env)
+    saved = _saved().get("monthly_budget")
+    return float(saved) if saved is not None else MONTHLY_BUDGET_DEFAULT
 
 
 def api_key() -> str:
@@ -101,7 +142,7 @@ def available() -> bool:
         return False
     with session_scope() as db:
         budget = float(prefs.get(db, "llm_daily_budget_usd") or 0)
-    return spent_today_usd() < budget
+    return spent_today_usd() < budget and spent_month_usd() < monthly_budget()
 
 
 def _record(purpose: str, model: str, resp: Any, started: float) -> None:
@@ -117,6 +158,7 @@ def _record(purpose: str, model: str, resp: Any, started: float) -> None:
             latency_ms=int((time.monotonic() - started) * 1000),
             stop_reason=getattr(resp, "stop_reason", None),
         ))
+    reset_month_cache()  # the next available() sees this call
 
 
 class LiveLLM:
