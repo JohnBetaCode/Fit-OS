@@ -9,7 +9,7 @@
     </ul>
   </aside>
   <section class="md:col-span-3 order-1 md:order-2">
-    {% if not llm_ok %}<div class="card mb-3 text-sm border-warn/50">{{ _("El coach está apagado (sin API key, <code>LLM_MODE=off</code> o tope diario alcanzado). Los comandos de WhatsApp funcionan igual.")|safe }}</div>{% endif %}
+    {% if not llm_ok %}<div class="card mb-3 text-sm border-warn/50">{{ _("El coach está apagado (sin API key, <code>LLM_MODE=off</code>, tope diario alcanzado o tope mensual del servidor alcanzado). Los comandos de WhatsApp funcionan igual.")|safe }}</div>{% endif %}
     <div class="card min-h-[50vh] flex flex-col gap-3">
       {% for m in msgs %}
         <div class="max-w-[85%] rounded-2xl px-3 py-2 text-sm whitespace-pre-wrap {% if m.role == 'user' %}self-end bg-accent/15 border border-accent/30{% else %}self-start bg-panel2 border border-line{% endif %}">{{ m.visible_text }}</div>

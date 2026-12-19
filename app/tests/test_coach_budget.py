@@ -116,3 +116,12 @@ def test_an_empty_env_value_means_unset(monkeypatch):
 
     monkeypatch.setenv("LLM_MONTHLY_BUDGET_USD", "")  # what .env.example ships
     assert Settings().llm_monthly_budget_usd is None
+
+
+def test_coach_page_names_the_monthly_cap(env):
+    from fastapi.testclient import TestClient  # noqa: PLC0415
+
+    from fitos.main import app  # noqa: PLC0415
+
+    with TestClient(app) as c:  # coach off: the reason must include the server's monthly cap
+        assert "tope mensual del servidor" in c.get("/coach").text

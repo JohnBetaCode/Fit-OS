@@ -122,15 +122,21 @@ def render_gif(svgs: list[str], out: Path, fps: int = 4, hold_last_s: float = 2.
         last = d / f"f{len(svgs) - 1:04d}.png"
         for j in range(round(hold_last_s * fps)):  # hold the last day on screen
             shutil.copyfile(last, d / f"f{len(svgs) + j:04d}.png")
-        gif = d / "timelapse.gif"
-        try:
-            res = subprocess.run(
-                ["ffmpeg", "-nostdin", "-v", "error", "-y", "-framerate", str(fps), "-i", str(d / "f%04d.png"),
-                 "-vf", "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse", "-loop", "0", str(gif)],
-                capture_output=True, timeout=600, check=False)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            raise RuntimeError(_("ffmpeg no pudo armar el GIF.")) from e
-        if res.returncode != 0 or not gif.is_file():
+        gif, pal, frames_in = d / "timelapse.gif", d / "palette.png", str(d / "f%04d.png")
+        # two passes (palette, then GIF): one pass with split buffers every frame, ~300 MB at 120 frames,
+        # and the container shares a 384 MB limit with the running app
+        cmds = (["-framerate", str(fps), "-i", frames_in, "-vf", "palettegen=stats_mode=diff", str(pal)],
+                ["-framerate", str(fps), "-i", frames_in, "-i", str(pal), "-lavfi", "paletteuse", "-loop", "0",
+                 str(gif)])
+        for cmd in cmds:
+            try:
+                res = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", *cmd], capture_output=True,
+                                     timeout=600, check=False)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                raise RuntimeError(_("ffmpeg no pudo armar el GIF.")) from e
+            if res.returncode != 0:
+                raise RuntimeError(_("ffmpeg no pudo armar el GIF."))
+        if not gif.is_file():
             raise RuntimeError(_("ffmpeg no pudo armar el GIF."))
         out.parent.mkdir(parents=True, exist_ok=True)
         part = out.with_name(f".{out.name}.part")

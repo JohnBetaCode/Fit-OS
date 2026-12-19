@@ -411,10 +411,10 @@ EN: dict[str, str] = {
     # ── Coach ──
     "Conversaciones": "Conversations",
     "Nueva": "New",
-    "El coach está apagado (sin API key, <code>LLM_MODE=off</code> o tope diario alcanzado). "
-    "Los comandos de WhatsApp funcionan igual.":
-        "The coach is off (no API key, <code>LLM_MODE=off</code> or daily cap reached). "
-        "WhatsApp commands still work.",
+    "El coach está apagado (sin API key, <code>LLM_MODE=off</code>, tope diario alcanzado o tope mensual del "
+    "servidor alcanzado). Los comandos de WhatsApp funcionan igual.":
+        "The coach is off (no API key, <code>LLM_MODE=off</code>, daily cap reached or the server's monthly cap "
+        "reached). WhatsApp commands still work.",
     "Pregúntale por tu plan, tu progreso, una técnica o tus exámenes. Ej.: <i>¿por qué hoy toca pierna?</i>, "
     "<i>¿cómo va mi press de banca?</i>, <i>¿qué hago con mi glucosa?</i>":
         "Ask about your plan, your progress, a technique or your labs. E.g. <i>why is today leg day?</i>, "

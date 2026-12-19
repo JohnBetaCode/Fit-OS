@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import shutil
 import stat
+import subprocess
+import sys
 from datetime import date, timedelta
+from pathlib import Path
 
 import pytest
 from factories import log_session, make_catalog
@@ -106,3 +109,23 @@ def test_cli_explains_a_bad_range(tmp_path, capsys):
     out = tmp_path / "x.gif"
     assert main(["timelapse", "--out", str(out)]) == 1  # no workouts
     assert "timelapse:" in capsys.readouterr().err and not out.exists()
+
+
+@needs_ffmpeg
+def test_render_gif_memory_stays_bounded(tmp_path):
+    # the container has 384 MB: a one-pass palettegen buffers every frame (about 300 MB at 120 frames).
+    # Measured in a fresh process, so earlier tests' children don't count.
+    one = tmp_path / "one.png"
+    assert bodymap.rasterize(timelapse.frame_svg(None, D, {"chest": 3}), one)
+    code = (
+        "import resource, shutil, sys\n"
+        "from pathlib import Path\n"
+        "from fitos.training import timelapse\n"
+        "one = Path(sys.argv[1])\n"
+        "timelapse.bodymap.rasterize = lambda svg, out: shutil.copyfile(one, out) and True\n"
+        "timelapse.render_gif(['x'] * 120, Path(sys.argv[2]))\n"
+        "print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)\n"
+    )
+    res = subprocess.run([sys.executable, "-c", code, str(one), str(tmp_path / "t.gif")], capture_output=True,
+                         text=True, check=True, cwd=Path(timelapse.__file__).parents[2])
+    assert int(res.stdout.split()[-1]) < 200_000  # KB
