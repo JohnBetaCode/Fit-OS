@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import shutil
+import stat
 from datetime import date, timedelta
 
 import pytest
 from factories import log_session, make_catalog
 
+from fitos.cli import main
 from fitos.core.timeutil import fmt_date
 from fitos.training import timelapse
 from fitos.web import bodymap
@@ -54,3 +57,52 @@ def test_frame_has_the_date_and_the_brightest_step():
 def test_standalone_svg_without_footer_is_unchanged():
     svg = bodymap.standalone_svg(bodymap.figures(None, {}, {}, {}))
     assert 'viewBox="0 0 1448 1448"' in svg and "<text" not in svg
+
+
+needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
+
+
+def test_frames_one_per_day(db, cat):
+    log_session(db, D, "pushup", [(12, None, 2)])
+    log_session(db, D + timedelta(days=2), "pushup", [(12, None, 2)])
+    assert len(timelapse.frames(db, D, D + timedelta(days=2))) == 3  # the rest day in between too
+    svgs = timelapse.frames(db, None, D + timedelta(days=2))
+    assert len(svgs) == 3 and fmt_date(D) in svgs[0]
+
+
+def test_frames_refuses_bad_ranges(db, cat):
+    with pytest.raises(ValueError):
+        timelapse.frames(db, None, None)  # no workouts yet
+    log_session(db, D, "pushup", [(12, None, 2)])
+    with pytest.raises(ValueError):
+        timelapse.frames(db, D, D - timedelta(days=1))
+    with pytest.raises(ValueError):
+        timelapse.frames(db, D, D + timedelta(days=timelapse.MAX_DAYS))  # 401 days
+
+
+@needs_ffmpeg
+def test_render_gif_writes_a_gif(tmp_path):
+    out = timelapse.render_gif([timelapse.frame_svg(None, D, {"chest": 3})] * 2, tmp_path / "t.gif")
+    assert out.read_bytes()[:6] == b"GIF89a"
+
+
+def test_render_gif_leaves_nothing_on_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(timelapse.bodymap, "rasterize", lambda svg, out: False)
+    with pytest.raises(RuntimeError):
+        timelapse.render_gif([timelapse.frame_svg(None, D, {})], tmp_path / "t.gif")
+    assert list(tmp_path.iterdir()) == []
+
+
+@needs_ffmpeg
+def test_cli_writes_the_file(tmp_path, db, cat):
+    log_session(db, D, "pushup", [(12, None, 2)])
+    db.commit()
+    out = tmp_path / "x.gif"
+    assert main(["timelapse", "--from", D.isoformat(), "--to", D.isoformat(), "--out", str(out)]) == 0
+    assert out.read_bytes()[:6] == b"GIF89a" and stat.S_IMODE(out.stat().st_mode) == 0o600
+
+
+def test_cli_explains_a_bad_range(tmp_path, capsys):
+    out = tmp_path / "x.gif"
+    assert main(["timelapse", "--out", str(out)]) == 1  # no workouts
+    assert "timelapse:" in capsys.readouterr().err and not out.exists()

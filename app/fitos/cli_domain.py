@@ -101,6 +101,34 @@ def _export(args) -> int:
     return 0
 
 
+def _timelapse(args) -> int:
+    """`fitos timelapse --out PATH|-`: the training timelapse GIF (health data: mode 0600, or stdout for `-`,
+    which `make timelapse-remote` streams to the machine that ran it). Messages go to stderr."""
+    import sys
+    import tempfile
+    from datetime import date
+
+    from .core.db import session_scope
+    from .training import timelapse
+
+    try:
+        start = date.fromisoformat(args.start) if args.start else None
+        end = date.fromisoformat(args.end) if args.end else None
+        with session_scope() as db:
+            svgs = timelapse.frames(db, start, end)
+        if args.out == "-":
+            with tempfile.TemporaryDirectory(prefix="fitos-timelapse-") as tmp:
+                sys.stdout.buffer.write(timelapse.render_gif(svgs, Path(tmp) / "t.gif").read_bytes())
+                sys.stdout.buffer.flush()
+        else:
+            timelapse.render_gif(svgs, Path(args.out))
+    except (ValueError, RuntimeError) as e:
+        print(f"timelapse: {e}", file=sys.stderr)
+        return 1
+    print(f"timelapse: {len(svgs)} days{'' if args.out == '-' else ' → ' + args.out}", file=sys.stderr)
+    return 0
+
+
 def _tool(args) -> int:
     """`fitos tool NAME [JSON]`: one of the coach's read tools (coach/tools.py) as JSON, e.g. get_rest_summary,
     get_activities, get_labs, get_wearable_days. Read-only: changes go through the chats or `fitos mcp`."""
@@ -224,3 +252,8 @@ def register(sub) -> None:
     exp = sub.add_parser("export", help="everything you logged, in one ZIP (contains health data)")
     exp.add_argument("out")
     exp.set_defaults(fn=_export)
+    tlp = sub.add_parser("timelapse", help="a GIF of your training, one body-map frame per day (health data)")
+    tlp.add_argument("--out", required=True, help="the GIF file, or - for stdout")
+    tlp.add_argument("--from", dest="start", default="", help="first day (YYYY-MM-DD; default your first workout)")
+    tlp.add_argument("--to", dest="end", default="", help="last day (YYYY-MM-DD; default today)")
+    tlp.set_defaults(fn=_timelapse)

@@ -116,6 +116,11 @@ context-remote: _remote ## What a coach needs to plan a day, as JSON: make conte
 photos-remote: _remote ## The photo library as JSON lines: make photos-remote U=me [KIND=meal|body]
 	@$(REMOTE_EXEC) fitos photos list $(if $(KIND),--kind $(KIND))'
 
+timelapse-remote: _remote ## Training timelapse GIF into ~/Downloads: make timelapse-remote U=me [FROM=YYYY-MM-DD] [TO=YYYY-MM-DD]
+	@out="$(HOME)/Downloads/fitos-timelapse-$(U)-$$(date +%F).gif"; mkdir -p "$(HOME)/Downloads"; \
+	$(REMOTE_EXEC) fitos timelapse --out - $(if $(FROM),--from $(FROM)) $(if $(TO),--to $(TO))' > "$$out" \
+	  && chmod 600 "$$out" && echo "$$out" || { rm -f "$$out"; exit 1; }
+
 tool-remote: _remote ## One coach read tool as JSON: make tool-remote U=me T=get_rest_summary [A='{"from":"2026-01-01"}']
 	@[ -n "$(T)" ] || { echo "usage: make tool-remote U=<name> T=<read tool> [A='<json>']"; exit 2; }
 	@$(REMOTE_EXEC) fitos tool $(T) $(if $(A),"$(subst ",\",$(A))")'

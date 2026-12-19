@@ -3,13 +3,21 @@ secondary 0.5, as in recovery and the weekly bars). A function, not a screen: `f
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
+import tempfile
 from collections import defaultdict
 from datetime import date, timedelta
+from pathlib import Path
 from xml.sax.saxutils import escape
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..core.timeutil import fmt_date
+from ..body.service import get_profile
+from ..core.models import WorkoutSession
+from ..core.timeutil import fmt_date, local_today
 from ..i18n import _
 from ..web import bodymap
 from . import metrics, recovery
@@ -18,6 +26,7 @@ from . import metrics, recovery
 # against MAP_COLORS["bg"] with the dataviz validator: monotone lightness, one hue, darkest step 3.2:1.
 GLOW: tuple[str, ...] = (bodymap.MAP_COLORS["none"], "#1b64be", "#257de0", "#519ced", "#84b9f3", "#cce3fd")
 
+MAX_DAYS = 400  # about a year of frames; longer asks for --from
 FOOTER_H = 220  # caption band under the 1448×1448 figures, in the same units
 _INK, _MUTED = "#e5e7eb", "#9aa4b2"  # text inks, never the glow colors
 _FONT = 'font-family="DejaVu Sans, sans-serif"'
@@ -78,3 +87,57 @@ def frame_svg(sex: str | None, day: date, sets: dict[str, float], total: int = 0
     fills = {m: GLOW[level(v)] for m, v in sets.items() if level(v)}
     figs = bodymap.figures(sex, fills, {}, sets)
     return bodymap.standalone_svg(figs, width=600, footer=_footer(day, total), footer_h=FOOTER_H)
+
+
+def frames(db: Session, start: date | None, end: date | None) -> list[str]:
+    """One SVG frame per day from `start` (default: the first workout) to `end` (default: today), rest days
+    included. ValueError with a readable message when there is nothing to show or the range is wrong."""
+    first = db.scalar(select(func.min(WorkoutSession.date)))
+    if first is None:
+        raise ValueError(_("Todavía no hay entrenos registrados."))
+    start, end = start or first, end or local_today()
+    if end < start:
+        raise ValueError(_("La fecha final es anterior a la inicial."))
+    days = (end - start).days + 1
+    if days > MAX_DAYS:
+        raise ValueError(_("Son {n} días y el máximo es {max}: acorta el rango con --from.", n=days, max=MAX_DAYS))
+    sets, counts, sex = day_sets(db, start, end), hard_set_counts(db, start, end), get_profile(db).sex
+    return [frame_svg(sex, d, sets.get(d, {}), counts.get(d, 0))
+            for d in (start + timedelta(days=i) for i in range(days))]
+
+
+def render_gif(svgs: list[str], out: Path, fps: int = 4, hold_last_s: float = 2.0) -> Path:
+    """The frames as a looping GIF at `out` (mode 0600). RuntimeError when ffmpeg is missing or a frame fails;
+    `out` is only written once the whole GIF exists, so a failure never leaves half a file there."""
+    if not svgs:
+        raise ValueError(_("Todavía no hay entrenos registrados."))
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError(_("ffmpeg no está instalado."))
+    out = Path(out)
+    with tempfile.TemporaryDirectory(prefix="fitos-timelapse-") as tmp:
+        d = Path(tmp)
+        for i, svg in enumerate(svgs):
+            if not bodymap.rasterize(svg, d / f"f{i:04d}.png"):
+                raise RuntimeError(_("No se pudo dibujar el cuadro {n}.", n=i + 1))
+        last = d / f"f{len(svgs) - 1:04d}.png"
+        for j in range(round(hold_last_s * fps)):  # hold the last day on screen
+            shutil.copyfile(last, d / f"f{len(svgs) + j:04d}.png")
+        gif = d / "timelapse.gif"
+        try:
+            res = subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-y", "-framerate", str(fps), "-i", str(d / "f%04d.png"),
+                 "-vf", "split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse", "-loop", "0", str(gif)],
+                capture_output=True, timeout=600, check=False)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise RuntimeError(_("ffmpeg no pudo armar el GIF.")) from e
+        if res.returncode != 0 or not gif.is_file():
+            raise RuntimeError(_("ffmpeg no pudo armar el GIF."))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        part = out.with_name(f".{out.name}.part")
+        try:
+            with os.fdopen(os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+                f.write(gif.read_bytes())  # health data: never readable by others, not even for a moment
+            os.replace(part, out)
+        finally:
+            part.unlink(missing_ok=True)
+    return out

@@ -111,6 +111,10 @@ body metrics, labs, your lab targets, favourites, every table as CSV and as one 
 printable summary (open it and print to PDF). On the server: `docker compose exec fitos fitos export
 /data/export.zip`. The file contains health data.
 
+A training timelapse: `make timelapse-remote U=<name> [FROM=YYYY-MM-DD] [TO=YYYY-MM-DD]` writes a GIF to
+`~/Downloads/` on your machine, one body-map frame per day with each muscle lit by that day's hard sets (on the
+server: `fitos --user <name> timelapse --out PATH|-`; at most 400 days). Also health data.
+
 ## Programs
 
 Settings → Program switches the template. The defaults follow the evidence-based "each muscle twice a week"
