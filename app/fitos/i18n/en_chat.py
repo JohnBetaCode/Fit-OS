@@ -119,6 +119,10 @@ EN: dict[str, str] = {
         "• *weight 80.5* — log body weight · *waist 84, chest 102* — measurements",
     "• una foto sin texto (o con *progreso*) — foto de progreso":
         "• a photo with no caption (or *progress*) — progress photo",
+    "• una foto — el coach la lee: comida (estima calorías), tu cuerpo, una máquina (*agrégala con 40 kg*); con "
+    "*progreso* va directo a fotos de progreso":
+        "• a photo — the coach reads it: food (estimates calories), your body, a machine (*add it at 40 kg*); with "
+        "*progress* it goes straight to progress photos",
     "📏 Anotado: {items}": "📏 Logged: {items}",
     "Esto no parece real: {items}": "This doesn't look real: {items}",
     "Guardo fotos de progreso (sin texto o con *progreso*) y de comidas (con *comida*).":

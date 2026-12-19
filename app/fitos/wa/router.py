@@ -36,11 +36,20 @@ def help_text() -> str:
         _("• *borra* (último set), *corrige 8x40*, *no tengo barra* (cambio por equipo)"),
         _("• *estado* — dónde va la sesión"),
         _("• *peso 80.5* — registrar peso corporal · *cintura 84, pecho 102* — medidas"),
-        _("• una foto sin texto (o con *progreso*) — foto de progreso"),
+        _photo_help(),
         _("• *enfermo*, *de viaje*, *lesionado* — marca el día (pausa el plan) · *ya estoy bien*"),
         _("• *debo terminar* — cierra la sesión aunque falten ejercicios"),
         _("• cualquier otra cosa — hablas con el coach"),
     ])
+
+
+def _photo_help() -> str:
+    from ..coach import llm as llm_mod
+
+    if llm_mod.available():
+        return _("• una foto — el coach la lee: comida (estima calorías), tu cuerpo, una máquina (*agrégala con 40 "
+                 "kg*); con *progreso* va directo a fotos de progreso")
+    return _("• una foto sin texto (o con *progreso*) — foto de progreso")
 
 
 RE_MEASURE = re.compile(r"(body ?fat|[a-z]+)\s*:?\s*(\d{1,3}(?:[.,]\d+)?)\s*(?:cm|%)?")
@@ -125,60 +134,123 @@ def _log_measurements(db, items: list[tuple[str, float]]) -> str:
     return out
 
 
-async def handle_media(msg_id: int, caption: str, media: dict, wa_id: str | None) -> str:
-    """An image in the group: a meal when the caption names one (comida, almuerzo...), a progress photo when it
-    has no caption or a progress word (a pose word, frente/perfil/espalda, sets the pose)."""
+UNKNOWN_MEDIA = "Guardo fotos de progreso (sin texto o con *progreso*) y de comidas (con *comida*)."
+NO_DOWNLOAD = "No pude bajar la foto: WhatsApp/WAHA no la descargó. Súbela en Progreso."
+
+
+def _caption_rule(caption: str) -> tuple[str, str | None, str | None] | None:
+    """The caption rule without the coach: (kind, pose, note); None when it is neither a meal (comida,
+    almuerzo...) nor a progress photo (no caption, a progress word, a pose word: frente/perfil/espalda)."""
     from ..body import photos
-    from .client import WahaError, get_client
 
     words = norm(caption)
-    first = words.split(" ", 1)
-    note = None
     kind, pose = photos.caption_kind(words)
     if kind == "meal":
-        note = caption.strip() or None
-    elif words and words not in photos.PHOTO_WORDS and not all(t in photos.POSE_WORDS for t in words.split()):
-        if first[0] in photos.PHOTO_WORDS and len(first) > 1:
-            note = caption.strip().split(" ", 1)[1]
-        else:
-            with session_scope() as db:
-                enqueue_text(db, _("Guardo fotos de progreso (sin texto o con *progreso*) y de comidas (con *comida*)."),
-                             handler="media")
-            return "media_unknown"
+        return kind, pose, caption.strip() or None
+    if not words or words in photos.PHOTO_WORDS or all(t in photos.POSE_WORDS for t in words.split()):
+        return kind, pose, None
+    first = words.split(" ", 1)
+    if first[0] in photos.PHOTO_WORDS and len(first) > 1:
+        return kind, pose, caption.strip().split(" ", 1)[1]
+    return None
+
+
+async def _download(media: dict) -> tuple[bytes, str] | str:
+    """The picture's bytes and type, or the outcome after telling the group why not."""
+    from .client import WahaError, get_client
+
     mt = (media.get("mimetype") or "").lower()
     if not media.get("url"):
         with session_scope() as db:
-            enqueue_text(db, _("No pude bajar la foto: WhatsApp/WAHA no la descargó. Súbela en Progreso."),
-                         handler="photo")
+            enqueue_text(db, _(NO_DOWNLOAD), handler="photo")
         return "photo_failed"
     if mt and not mt.startswith("image/"):
         with session_scope() as db:
-            enqueue_text(db, _("Guardo fotos de progreso (sin texto o con *progreso*) y de comidas (con *comida*)."),
-                         handler="media")
+            enqueue_text(db, _(UNKNOWN_MEDIA), handler="media")
         return "media_unknown"
     try:
         data, ctype = await get_client().download(media["url"])
     except WahaError as e:
         log.warning("photo download failed: %s", e)
         with session_scope() as db:
-            enqueue_text(db, _("No pude bajar la foto: WhatsApp/WAHA no la descargó. Súbela en Progreso."),
-                         handler="photo")
+            enqueue_text(db, _(NO_DOWNLOAD), handler="photo")
         return "photo_failed"
+    return data, mt or ctype
+
+
+def _filed_text(db, kind: str) -> str:
+    from ..body import photos
     from ..core.timeutil import local_today
 
+    n = photos.count_since(db, local_today().replace(day=1), kind=kind)
+    base = get_settings().portal_base_url.rstrip("/")
+    text = (_("🍽️ Comida guardada ({n} este mes).", n=n) if kind == "meal"
+            else _("📸 Foto de progreso guardada ({n} este mes).", n=n))
+    place = "nutricion#comidas" if kind == "meal" else "progreso#fotos"
+    return text + (f" {base}/{place}" if base else "")
+
+
+async def handle_media(msg_id: int, caption: str, media: dict, wa_id: str | None) -> str:
+    """An image in the group. With the coach on, it goes to the coach (it files food, body photos and machines),
+    unless the caption marks a progress photo. With the coach off or failing, the caption decides: a meal word →
+    a meal, no caption or a progress/pose word → a progress photo, anything else is not kept."""
+    from ..body import photos
+    from ..coach import llm as llm_mod
+
+    if not photos.stays_local(norm(caption)) and llm_mod.available():
+        return await _media_to_coach(caption, media, wa_id)
+    rule = _caption_rule(caption)
+    if rule is None:
+        with session_scope() as db:
+            enqueue_text(db, _(UNKNOWN_MEDIA), handler="media")
+        return "media_unknown"
+    got = await _download(media)
+    if isinstance(got, str):
+        return got
+    kind, pose, note = rule
     with session_scope() as db:
         try:
-            photos.save(db, data, mt or ctype, note=note, source="wa", wa_id=wa_id, kind=kind, pose=pose)
+            photos.save(db, got[0], got[1], note=note, source="wa", wa_id=wa_id, kind=kind, pose=pose)
         except ValueError as e:
             enqueue_text(db, str(e), handler="photo")
             return "photo_failed"
-        n = photos.count_since(db, local_today().replace(day=1), kind=kind)
-        base = get_settings().portal_base_url.rstrip("/")
-        text = (_("🍽️ Comida guardada ({n} este mes).", n=n) if kind == "meal"
-                else _("📸 Foto de progreso guardada ({n} este mes).", n=n))
-        place = "nutricion#comidas" if kind == "meal" else "progreso#fotos"
-        enqueue_text(db, text + (f" {base}/{place}" if base else ""),
-                     handler="photo")
+        enqueue_text(db, _filed_text(db, kind), handler="photo")
+    return "photo"
+
+
+async def _media_to_coach(caption: str, media: dict, wa_id: str | None) -> str:
+    """Keep the picture unfiled (inbox), let the coach file it and answer; if the coach fails, the caption
+    rule files it so a picture is never silently lost."""
+    from ..body import photos
+    from ..coach.agent import coach_turn
+    from ..core.models import ProgressPhoto
+
+    got = await _download(media)
+    if isinstance(got, str):
+        return got
+    with session_scope() as db:
+        try:
+            pid = photos.save(db, got[0], got[1], note=caption.strip() or None, source="wa", wa_id=wa_id,
+                              kind="inbox").id
+        except ValueError as e:
+            enqueue_text(db, str(e), handler="photo")
+            return "photo_failed"
+    reply, failed = await coach_turn(caption, channel="wa", photo_ids=[pid])
+    with session_scope() as db:
+        if reply:
+            enqueue_text(db, reply, handler="coach")
+        ph = db.get(ProgressPhoto, pid)
+        if not (failed or reply is None) or ph is None or ph.kind != "inbox":
+            return "coach"
+        rule = _caption_rule(caption)
+        if rule is None:
+            photos.delete(db, ph)
+            enqueue_text(db, _(UNKNOWN_MEDIA), handler="media")
+            return "media_unknown"
+        kind, pose, note = rule
+        photos.update(db, ph, kind=kind, pose=pose or "")
+        ph.note = note
+        enqueue_text(db, _filed_text(db, kind), handler="photo")
     return "photo"
 
 

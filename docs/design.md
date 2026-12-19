@@ -573,6 +573,9 @@ Before writing this module, the implementer loads the `claude-api` skill (the 5.
 | `swap_exercise` | Write | `planned_item_id`, `new_exercise_id`, `reason` | The new one must be eligible; `audit_log` |
 | `log_set`, `edit_set`, `delete_set` | Write | `exercise_id`/`set_id`, `reps`, `weight_kg`, `rir` | §7.4 limits; only with an active session; `audit_log` |
 | `log_body_metric` | Write | `kind`, `value`, `date` | Plausible ranges per kind |
+| `file_photo` | Log | `photo_id`, `kind` (`meal\|body\|inbox`), `pose`, `note` | Files a WhatsApp picture |
+| `set_meal_estimate` | Log | `photo_id`, `day`, `score`, `label`, `dish`, `kcal`, `protein_g`, `carbs_g`, `fat_g`, `good`, `improve` | Score 0–10, kcal ≤ 5000, macros ≤ 500 g, day up to 7 days back; makes it a meal; returns the day's totals and targets |
+| `get_meals` | Read | `day` | The day's meals with their estimates, totals and targets |
 | `request_change` | Deferred write | `kind` (`profile\|program\|settings\|equipment`), `patch`, `summary` | Creates a `pending_action`; the user confirms with "sí" or a button; expires after 30 minutes (P2) |
 
 Phase 1 (coach v0) includes the read tools plus `propose_session`, `swap_exercise` and `log_set`/`edit_set`/`delete_set`.
@@ -581,6 +584,10 @@ Phase 1 (coach v0) includes the read tools plus `propose_session`, `swap_exercis
 
 - **Manual loop** in `coach/agent.py`, at most 6 iterations: while `stop_reason == "tool_use"`, run every tool of the turn and return **all** `tool_result`s in a single `user` message (errors with `is_error: true`); at the cap, ask for a final answer with what it has. During the turn, `startTyping` on WhatsApp.
 - **Append-only threads**: `system` and `tools` are frozen constants; a thread's messages are stored in `chat_messages.content` exactly as sent and received (including `thinking` blocks) and resent identical. The 5.5 models check that history was not edited (*preserved thinking*); it also keeps the cache warm. To shorten, a new thread is opened with a summary written by code: one thread per day on WhatsApp, one per conversation on the web.
+- **Pictures**: a WhatsApp picture is saved first (unfiled, `inbox`) and the thread stores a reference to it
+  (`{"type": "image", "source": {"type": "fitos_photo", "photo_id": N}}`), expanded on every send into the same
+  base64 JPEG (a cached copy, longest edge 1568 px), so the resent history stays identical. A deleted picture
+  becomes a fixed text. If the call fails or is refused, the caption rule files the picture.
 - **Dynamic context**: never in `system`. After the user's first message in the thread, a `role: "system"` message is appended with the "card" (date, profile summary, program, today's plan); when the session state changes another short one is appended, always right after that turn's user message (the API requires it to follow a `user` and be last or precede an `assistant`). They are never deleted.
 - **Prompt caching**: order `tools → system → messages`; `cache_control: {type: "ephemeral"}` on the static `system` block (rules and Spanish formatting, ~1.5–3k tokens; the minimum cacheable size on 5.5 models is 512) and automatic caching at the end of the conversation. `llm_calls` records `cache_read_input_tokens`; if it is 0 on a thread's second turn, there is a silent invalidator (a date in `system`, tools in a different order).
 - **Safety**:

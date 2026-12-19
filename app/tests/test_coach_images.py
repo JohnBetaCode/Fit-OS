@@ -256,3 +256,103 @@ async def test_a_refusal_closes_the_turn(fake_llm, db_photo):
     with session_scope() as db:
         roles = [m.role for m in db.scalars(select(ChatMessage).order_by(ChatMessage.seq))]
     assert roles == ["user", "system", "assistant"]
+
+
+# ── Task 4: WhatsApp pictures go to the coach ───────────────────────────────────────────────────────────────
+
+from fitos.core.models import WaMessage  # noqa: E402
+from fitos.wa import outbox  # noqa: E402
+from fitos.wa.router import handle_incoming  # noqa: E402
+
+URL = "http://localhost:3000/api/files/default/P1.jpeg"
+
+
+async def _picture(fake_wa, caption: str, wa_id: str = "P1") -> None:
+    fake_wa.files[URL] = (JPEG, "image/jpeg")
+    with session_scope() as db:
+        m = WaMessage(direction="in", chat_id="g", status="received", body=caption, kind="media",
+                      media={"url": URL, "mimetype": "image/jpeg"}, wa_id=wa_id)
+        db.add(m)
+        db.flush()
+        mid = m.id
+    await handle_incoming(mid)
+    await outbox.drain_once()
+
+
+def _rows() -> list[tuple[str, str | None, str | None]]:
+    with session_scope() as db:
+        return [(r.kind, r.pose, r.note) for r in db.scalars(select(ProgressPhoto).order_by(ProgressPhoto.id))]
+
+
+@pytest.mark.usefixtures("world")
+async def test_a_picture_goes_to_the_coach_and_becomes_a_meal(fake_wa, fake_llm, monkeypatch):
+    monkeypatch.setattr(photos, "llm_jpeg", lambda ph, timeout_s=30.0: LLM_COPY)
+    fake_llm.script = [
+        llm_mod.fake_message([llm_mod.fake_tool_use("t1", "set_meal_estimate", {**MEAL, "photo_id": 1})]),
+        llm_mod.fake_message([llm_mod.fake_text("Arroz con pollo: ~700 kcal. Vas 700 de 2100.")])]
+    await _picture(fake_wa, "")
+    assert len(_images(fake_llm.calls[0])) == 1
+    assert _rows() == [("meal", None, None)]
+    with session_scope() as db:
+        assert photos.meal_card(db.get(ProgressPhoto, 1).analysis).kcal == 700
+    assert fake_wa.sent[-1].text == "Arroz con pollo: ~700 kcal. Vas 700 de 2100."
+
+
+@pytest.mark.usefixtures("world")
+async def test_an_unclear_picture_stays_in_the_inbox(fake_wa, fake_llm):
+    fake_llm.script = [llm_mod.fake_message([llm_mod.fake_text("Veo una etiqueta. ¿Qué hago con ella?")])]
+    await _picture(fake_wa, "que es esto")
+    assert _rows() == [("inbox", None, "que es esto")]
+    assert fake_wa.sent[-1].text == "Veo una etiqueta. ¿Qué hago con ella?"
+
+
+@pytest.mark.usefixtures("world")
+async def test_progress_captions_never_reach_the_coach(fake_wa, fake_llm):
+    await _picture(fake_wa, "progreso semana 3", "P1")
+    await _picture(fake_wa, "frente", "P2")
+    assert fake_llm.calls == []
+    assert _rows() == [("body", None, "semana 3"), ("body", "front", None)]
+    assert fake_wa.sent[-1].text.startswith("📸 Foto de progreso guardada (2 este mes)")
+
+
+@pytest.mark.parametrize(("caption", "rows", "last"), [
+    ("", [("body", None, None)], "📸 Foto de progreso guardada (1 este mes)"),
+    ("almuerzo", [("meal", None, "almuerzo")], "🍽️ Comida guardada (1 este mes)"),
+    ("que es esto", [], "Guardo fotos de progreso (sin texto o con *progreso*)")])
+@pytest.mark.usefixtures("world")
+async def test_a_failed_coach_files_by_caption(fake_wa, fake_llm, monkeypatch, caption, rows, last):
+    async def boom(purpose, **kw):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(fake_llm, "chat", boom)
+    await _picture(fake_wa, caption)
+    texts = [s.text for s in fake_wa.sent]
+    assert _rows() == rows
+    assert any("falló la llamada a Claude" in t for t in texts) and texts[-1].startswith(last)
+
+
+@pytest.mark.usefixtures("world")
+async def test_a_refused_picture_is_filed_by_caption(fake_wa, fake_llm):
+    fake_llm.script = [llm_mod.fake_message([], stop_reason="refusal")]
+    await _picture(fake_wa, "")
+    assert _rows() == [("body", None, None)]
+
+
+@pytest.mark.usefixtures("world")
+async def test_coach_off_keeps_todays_rules(fake_wa):
+    await _picture(fake_wa, "foto de esta maquina")
+    assert _rows() == [("body", None, "de esta maquina")]
+
+
+@pytest.mark.usefixtures("world")
+async def test_the_help_names_pictures_for_the_coach(fake_llm):
+    from fitos.wa.router import help_text
+
+    assert "el coach la lee" in help_text()
+
+
+@pytest.mark.usefixtures("world")
+def test_the_help_without_the_coach_keeps_the_old_line():
+    from fitos.wa.router import help_text
+
+    assert "una foto sin texto (o con *progreso*)" in help_text()
