@@ -57,12 +57,15 @@ def figures(sex: str | None, fills: dict[str, str], tips: dict[str, str], rank: 
     return out
 
 
-def standalone_svg(figs: list[dict], width: int = 900) -> str:
+def standalone_svg(figs: list[dict], width: int = 900, footer: str = "", footer_h: int = 0) -> str:
     """Front and back figures in one self-contained SVG (both share one 1448×1448 coordinate space), with
-    literal colors and no text, for rasterizing into a picture."""
+    literal colors, for rasterizing into a picture. `footer` is markup drawn in a band of `footer_h` units
+    below the figures (y from 1448); without it there is no text."""
     c = MAP_COLORS
-    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1448 1448" width="{width}" height="{width}">',
-           f'<rect x="0" y="0" width="1448" height="1448" fill="{c["bg"]}"/>']
+    h = 1448 + footer_h
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1448 {h}" width="{width}" '
+           f'height="{round(width * h / 1448)}">',
+           f'<rect x="0" y="0" width="1448" height="{h}" fill="{c["bg"]}"/>']
     for fig in figs:
         for p in fig["parts"]:
             if p["muscles"]:
@@ -71,6 +74,8 @@ def standalone_svg(figs: list[dict], width: int = 900) -> str:
             else:
                 style = f'fill="{c["sil"]}"'
             out.extend(f"<path d={quoteattr(d)} {style}/>" for d in p["paths"])
+    if footer:
+        out.append(footer)
     out.append("</svg>")
     return "".join(out)
 
