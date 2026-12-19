@@ -5,6 +5,7 @@ El contexto dinámico va como mensaje `role: system` después del mensaje del us
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import uuid
@@ -63,9 +64,36 @@ def _append(db, thread: ChatThread, role: str, content: Any, visible: str | None
     db.flush()
 
 
+def _expand(db, block: dict) -> dict:
+    """A stored picture reference becomes the image the API reads; the same bytes every time (the copy is cached on
+    disk), so the resent history stays identical. A deleted or unreadable picture becomes a fixed text."""
+    from ..body import photos
+    from ..core.models import ProgressPhoto
+
+    pid = block["source"].get("photo_id")
+    ph = db.get(ProgressPhoto, pid) if isinstance(pid, int) else None
+    if ph is None:
+        return {"type": "text", "text": _("(imagen #{id} borrada)", id=pid)}
+    data = photos.llm_jpeg(ph)
+    if not data:
+        return {"type": "text", "text": _("(no pude abrir la imagen #{id})", id=pid)}
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                        "data": base64.b64encode(data).decode("ascii")}}
+
+
+def _is_photo_ref(b: Any) -> bool:
+    return isinstance(b, dict) and b.get("type") == "image" and (b.get("source") or {}).get("type") == "fitos_photo"
+
+
 def _history(db, thread: ChatThread) -> list[dict]:
     rows = db.scalars(select(ChatMessage).where(ChatMessage.thread_id == thread.id).order_by(ChatMessage.seq)).all()
-    return [{"role": m.role, "content": m.content} for m in rows]
+    out = []
+    for m in rows:
+        content = m.content
+        if m.role == "user" and isinstance(content, list) and any(_is_photo_ref(b) for b in content):
+            content = [_expand(db, b) if _is_photo_ref(b) else b for b in content]
+        out.append({"role": m.role, "content": content})
+    return out
 
 
 def _ficha(db, channel: str = "wa") -> str:
@@ -139,13 +167,35 @@ def _run_tool(name: str, args: dict) -> tuple[str, bool]:
 
 async def coach_reply(text: str, channel: str = "wa", thread_id: int | None = None) -> str | None:
     """Un turno del coach. Devuelve el texto final o None si el LLM no está disponible (modo determinista)."""
+    return (await coach_turn(text, channel, thread_id))[0]
+
+
+def _user_content(text: str, photo_ids: list[int]) -> tuple[list[dict], str]:
+    """What a turn stores: a reference per picture (expanded when sent) plus a line naming it, and what the
+    Coach page shows."""
+    if not photo_ids:
+        return [{"type": "text", "text": text}], text
+    content: list[dict] = []
+    caption = text.strip()
+    for pid in photo_ids:
+        content.append({"type": "image", "source": {"type": "fitos_photo", "photo_id": pid}})
+        content.append({"type": "text", "text": _("[foto #{id}] {caption}", id=pid, caption=caption) if caption
+                        else _("[foto #{id}] (sin texto)", id=pid)})
+    return content, ("📷 " + caption) if caption else "📷"
+
+
+async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = None,
+                     photo_ids: list[int] | None = None) -> tuple[str | None, bool]:
+    """A coach turn, optionally carrying pictures: (reply, failed). (None, False) when the coach is unavailable;
+    a refusal or a failed call gives (message, True), so a caller can fall back."""
     if not llm_mod.available():
-        return None
+        return None, False
     client = llm_mod.get_llm()
+    content, visible = _user_content(text, list(photo_ids or []))
     with session_scope() as db:
         thread = _thread_for(db, channel, thread_id)
         tid = thread.id
-        _append(db, thread, "user", [{"type": "text", "text": text}], visible=text)
+        _append(db, thread, "user", content, visible=visible)
         _append(db, thread, "system", _ficha(db, channel))
         messages = _history(db, thread)
 
@@ -165,9 +215,12 @@ async def coach_reply(text: str, channel: str = "wa", thread_id: int | None = No
             # next request invalid (a mid-conversation system message must be last or followed by the assistant)
             with session_scope() as db:
                 _append(db, db.get(ChatThread, tid), "assistant", [{"type": "text", "text": failed}], visible=failed)
-            return failed
+            return failed, True
         if resp.stop_reason == "refusal":
-            return _("Eso no lo puedo responder. Pregúntame sobre tu entrenamiento, tu plan o tus exámenes.")
+            refused = _("Eso no lo puedo responder. Pregúntame sobre tu entrenamiento, tu plan o tus exámenes.")
+            with session_scope() as db:  # closes the turn, as above
+                _append(db, db.get(ChatThread, tid), "assistant", [{"type": "text", "text": refused}], visible=refused)
+            return refused, True
         content = [_block_dict(b) for b in resp.content]
         with session_scope() as db:
             _append(db, db.get(ChatThread, tid), "assistant", content,
@@ -175,7 +228,7 @@ async def coach_reply(text: str, channel: str = "wa", thread_id: int | None = No
         messages.append({"role": "assistant", "content": content})
         final_text = "".join(b.get("text", "") for b in content if b.get("type") == "text").strip()
         if resp.stop_reason == "max_tokens":
-            return (final_text or _("Me extendí demasiado."))[:WA_MAX_CHARS]
+            return (final_text or _("Me extendí demasiado."))[:WA_MAX_CHARS], False
         uses = [b for b in content if b.get("type") == "tool_use"]
         if resp.stop_reason != "tool_use" or not uses:
             break
@@ -194,7 +247,7 @@ async def coach_reply(text: str, channel: str = "wa", thread_id: int | None = No
         messages.append({"role": "user", "content": results})
     if channel == "wa" and len(final_text) > WA_MAX_CHARS:
         final_text = final_text[:WA_MAX_CHARS].rsplit("\n", 1)[0] + "\n…"
-    return final_text or None
+    return final_text or None, False
 
 
 # ── Ajuste del plan del día (una llamada, salida estructurada) ──────────────

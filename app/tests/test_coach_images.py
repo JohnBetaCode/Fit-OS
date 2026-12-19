@@ -154,3 +154,105 @@ def test_add_exercise_takes_a_target_weight(world, db):  # noqa: F811
     for bad in (0, 600):
         with pytest.raises(tools.ToolError):
             tools.run(db, "add_exercise", {"exercise_id": "db_curl", "weight_kg": bad})
+
+
+# ── Task 3: a coach turn that sees a picture ────────────────────────────────────────────────────────────────
+
+import json  # noqa: E402
+
+from sqlalchemy import select  # noqa: E402
+
+from fitos.coach import agent  # noqa: E402
+from fitos.coach import llm as llm_mod  # noqa: E402
+from fitos.core.db import session_scope  # noqa: E402
+from fitos.core.models import ChatMessage, ProgressPhoto  # noqa: E402
+
+LLM_COPY = b"\xff\xd8\xff\xe0" + b"1" * 500  # what llm_jpeg hands back in these tests (synthetic)
+
+
+@pytest.fixture
+def fake_llm(monkeypatch):
+    monkeypatch.setattr(get_settings(), "llm_mode", "fake")
+    fake = llm_mod.FakeLLM()
+    llm_mod.set_llm(fake)
+    yield fake
+    llm_mod.set_llm(None)
+
+
+@pytest.fixture
+def db_photo(world, monkeypatch):  # noqa: F811 (the fixture imported above)
+    monkeypatch.setattr(photos, "llm_jpeg", lambda ph, timeout_s=30.0: LLM_COPY)
+    with session_scope() as db:
+        ph = photos.save(db, JPEG, "image/jpeg", kind="inbox")
+        db.flush()
+        db.expunge(ph)
+    return ph
+
+
+def _images(call: dict) -> list[dict]:
+    return [b for m in call["messages"] if m["role"] == "user" and isinstance(m["content"], list)
+            for b in m["content"] if b.get("type") == "image"]
+
+
+async def test_the_coach_sees_the_picture(fake_llm, db_photo):
+    reply, failed = await agent.coach_turn("", photo_ids=[db_photo.id])
+    sent = fake_llm.calls[-1]["messages"]
+    (img,) = _images(fake_llm.calls[-1])
+    assert img["source"]["type"] == "base64" and img["source"]["media_type"] == "image/jpeg"
+    assert img["source"]["data"] and f"#{db_photo.id}" in json.dumps(sent) and not failed and reply
+    with session_scope() as db:
+        row = db.scalars(select(ChatMessage).where(ChatMessage.role == "user").order_by(ChatMessage.id)).first()
+        assert row.visible_text == "📷"
+        assert row.content[0] == {"type": "image", "source": {"type": "fitos_photo", "photo_id": db_photo.id}}
+
+
+async def test_a_caption_rides_with_the_picture(fake_llm, db_photo):
+    await agent.coach_turn("agrégame esta máquina con 40 kg", photo_ids=[db_photo.id])
+    with session_scope() as db:
+        row = db.scalars(select(ChatMessage).where(ChatMessage.role == "user").order_by(ChatMessage.id)).first()
+        assert row.visible_text == "📷 agrégame esta máquina con 40 kg"
+        assert row.content[1]["text"] == f"[foto #{db_photo.id}] agrégame esta máquina con 40 kg"
+
+
+async def test_a_later_turn_resends_the_same_bytes(fake_llm, db_photo):
+    await agent.coach_turn("", photo_ids=[db_photo.id])
+    await agent.coach_turn("¿y?")
+    assert _images(fake_llm.calls[0]) == _images(fake_llm.calls[1])
+
+
+async def test_a_missing_picture_becomes_text(fake_llm, db_photo, monkeypatch):
+    monkeypatch.setattr(photos, "llm_jpeg", lambda ph, timeout_s=30.0: None)
+    await agent.coach_turn("", photo_ids=[db_photo.id])
+    assert not _images(fake_llm.calls[-1])
+    assert f"(no pude abrir la imagen #{db_photo.id})" in json.dumps(fake_llm.calls[-1]["messages"],
+                                                                     ensure_ascii=False)
+    with session_scope() as db:
+        photos.delete(db, db.get(ProgressPhoto, db_photo.id))
+    await agent.coach_turn("¿y?")
+    assert f"(imagen #{db_photo.id} borrada)" in json.dumps(fake_llm.calls[-1]["messages"], ensure_ascii=False)
+
+
+async def test_a_failed_call_is_reported(fake_llm, db_photo, monkeypatch):
+    async def boom(purpose, **kw):
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(fake_llm, "chat", boom)
+    reply, failed = await agent.coach_turn("", photo_ids=[db_photo.id])
+    assert failed and reply
+    with session_scope() as db:
+        roles = [m.role for m in db.scalars(select(ChatMessage).order_by(ChatMessage.seq))]
+    assert roles == ["user", "system", "assistant"]  # a mid-thread system message is followed by the assistant
+
+
+async def test_unavailable_coach_is_none_and_not_failed(db_photo, monkeypatch):
+    monkeypatch.setattr(llm_mod, "available", lambda: False)
+    assert await agent.coach_turn("", photo_ids=[db_photo.id]) == (None, False)
+
+
+async def test_a_refusal_closes_the_turn(fake_llm, db_photo):
+    fake_llm.script.append(llm_mod.fake_message([], stop_reason="refusal"))
+    reply, failed = await agent.coach_turn("", photo_ids=[db_photo.id])
+    assert failed and reply
+    with session_scope() as db:
+        roles = [m.role for m in db.scalars(select(ChatMessage).order_by(ChatMessage.seq))]
+    assert roles == ["user", "system", "assistant"]
