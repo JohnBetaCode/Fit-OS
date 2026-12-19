@@ -4,8 +4,11 @@ image sent to the group: a meal when its caption says so) or from the Progress t
 
 from __future__ import annotations
 
+import logging
 import re
 import secrets
+import shutil
+import subprocess
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -20,7 +23,7 @@ from ..i18n import _
 
 MAX_BYTES = 15 * 1024 * 1024
 EXT = {"image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic"}
-KINDS = ("body", "meal")
+KINDS = ("body", "meal", "inbox")  # inbox: a WhatsApp picture the coach has not filed yet
 POSES = ("front", "side", "back")
 MAX_ANALYSIS = 4000
 # caption words (accent-free, lower case) that mark a meal or a body pose
@@ -28,6 +31,12 @@ MEAL_WORDS = {"comida", "almuerzo", "desayuno", "cena", "merienda", "onces", "sn
               "breakfast", "dinner", "food"}
 POSE_WORDS = {"frente": "front", "frontal": "front", "front": "front", "perfil": "side", "lado": "side",
               "lateral": "side", "side": "side", "espalda": "back", "back": "back"}
+# captions that mark a progress photo; such a picture never goes to the coach (it stays on the server)
+PHOTO_WORDS = {"progreso", "foto", "fotos", "foto progreso", "progress", "photo", "progress photo", "check in",
+               "checkin"}
+PROGRESS_WORDS = {"progreso", "progress"}
+LLM_MAX_EDGE = 1568  # Claude's recommended longest side; bigger pictures cost tokens and get downscaled anyway
+log = logging.getLogger("fitos.photos")
 
 
 def caption_kind(words: str) -> tuple[str, str | None]:
@@ -36,6 +45,15 @@ def caption_kind(words: str) -> tuple[str, str | None]:
     if tokens & MEAL_WORDS:
         return "meal", None
     return "body", next((POSE_WORDS[t] for t in words.split() if t in POSE_WORDS), None)
+
+
+def stays_local(words: str) -> bool:
+    """Whether a picture with this normalized caption is a progress photo the person marked as such: it then
+    stays on the server and never reaches the coach (a progress word anywhere, only pose words, or exactly a
+    photo word). Anything else, a bare picture included, may go to the coach."""
+    tokens = words.split()
+    return (words in PHOTO_WORDS or bool(set(tokens) & PROGRESS_WORDS)
+            or bool(tokens) and all(t in POSE_WORDS for t in tokens))
 
 
 def photos_dir() -> Path:
@@ -72,9 +90,45 @@ def file_of(ph: ProgressPhoto) -> Path | None:
     return p if p.is_file() and root in p.parents else None
 
 
+def _llm_path(f: Path) -> Path:
+    return f.with_name(f"{f.stem}.llm.jpg")
+
+
+def llm_jpeg(ph: ProgressPhoto, timeout_s: float = 30.0) -> bytes | None:
+    """The picture as Claude gets it: a JPEG with the long edge at most LLM_MAX_EDGE, made once and kept next to
+    the original (mode 600) so every resend of a conversation carries the same bytes. None when the original is
+    gone, ffmpeg is missing or can't read it."""
+    f = file_of(ph)
+    if f is None:
+        return None
+    out = _llm_path(f)
+    if out.is_file():
+        return out.read_bytes()
+    if shutil.which("ffmpeg") is None:
+        return None
+    tmp = out.with_suffix(".part.jpg")
+    scale = f"scale='min({LLM_MAX_EDGE},iw)':'min({LLM_MAX_EDGE},ih)':force_original_aspect_ratio=decrease"
+    try:
+        res = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(f), "-vf", scale,
+                              "-frames:v", "1", "-q:v", "3", str(tmp)], capture_output=True, timeout=timeout_s,
+                             check=False)
+        if res.returncode != 0 or not tmp.is_file():
+            log.warning("could not make the JPEG copy of photo %s", ph.id)
+            return None
+        tmp.chmod(0o600)
+        tmp.replace(out)
+    except (OSError, subprocess.TimeoutExpired):
+        log.warning("could not make the JPEG copy of photo %s", ph.id, exc_info=True)
+        return None
+    finally:
+        tmp.unlink(missing_ok=True)
+    return out.read_bytes()
+
+
 def delete(db: Session, ph: ProgressPhoto) -> None:
     f = file_of(ph)
     if f:
+        _llm_path(f).unlink(missing_ok=True)
         f.unlink()
     db.add(AuditLog(actor="user", tool="delete_photo", entity="progress_photo", entity_id=str(ph.id),
                     before={"taken_on": ph.taken_on.isoformat(), "path": ph.path}))
@@ -160,6 +214,20 @@ def meal_card(analysis: str | None) -> MealCard | None:
         hit = next((m for r in lines if (m := rx.search(r))), None)
         setattr(card, attr, int(hit.group(1)) if hit else None)
     return card
+
+
+def format_estimate(*, score: float, label: str, dish: str, kcal: int, protein_g: int, carbs_g: int, fat_g: int,
+                    good: str, improve: str) -> str:
+    """A meal's analysis in the format `meal_card` reads (labels in the person's language)."""
+    sc = f"{score:g}"
+    return "\n".join([
+        _("Nota: {score}/10 · {label}", score=sc, label=label.strip()),
+        _("Plato: {dish}", dish=dish.strip()),
+        _("Estimado: ~{kcal} kcal · proteína ~{protein} g · carbohidrato ~{carbs} g · grasa ~{fat} g.",
+          kcal=kcal, protein=protein_g, carbs=carbs_g, fat=fat_g),
+        _("Bien: {text}", text=good.strip()),
+        _("Mejora: {text}", text=improve.strip()),
+    ])
 
 
 def day_score(cards: list[MealCard | None]) -> float | None:

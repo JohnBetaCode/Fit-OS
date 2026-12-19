@@ -170,6 +170,12 @@ EN: dict[str, str] = {
     "De viaje": "Travelling",
     "Solo fotos (JPG, PNG, WebP o HEIC)": "Photos only (JPG, PNG, WebP or HEIC)",
     "La foto pesa más de 15 MB": "The photo is over 15 MB",
+    "Nota: {score}/10 · {label}": "Score: {score}/10 · {label}",
+    "Plato: {dish}": "Dish: {dish}",
+    "Estimado: ~{kcal} kcal · proteína ~{protein} g · carbohidrato ~{carbs} g · grasa ~{fat} g.":
+        "Estimate: ~{kcal} kcal · protein ~{protein} g · carbs ~{carbs} g · fat ~{fat} g.",
+    "Bien: {text}": "Good: {text}",
+    "Mejora: {text}": "Improve: {text}",
     "Tipo de foto no válido": "Invalid photo type",
     "Gym": "Gym",
     "Casa": "Home",

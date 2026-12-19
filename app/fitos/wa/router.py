@@ -44,8 +44,6 @@ def help_text() -> str:
 
 
 RE_MEASURE = re.compile(r"(body ?fat|[a-z]+)\s*:?\s*(\d{1,3}(?:[.,]\d+)?)\s*(?:cm|%)?")
-PHOTO_WORDS = {"progreso", "foto", "fotos", "foto progreso", "progress", "photo", "progress photo", "check in",
-               "checkin"}
 
 
 SICK = {"enfermo", "enferma", "estoy enfermo", "estoy enferma", "hoy enfermo", "hoy enferma", "me siento enfermo",
@@ -139,8 +137,8 @@ async def handle_media(msg_id: int, caption: str, media: dict, wa_id: str | None
     kind, pose = photos.caption_kind(words)
     if kind == "meal":
         note = caption.strip() or None
-    elif words and words not in PHOTO_WORDS and not all(t in photos.POSE_WORDS for t in words.split()):
-        if first[0] in PHOTO_WORDS and len(first) > 1:
+    elif words and words not in photos.PHOTO_WORDS and not all(t in photos.POSE_WORDS for t in words.split()):
+        if first[0] in photos.PHOTO_WORDS and len(first) > 1:
             note = caption.strip().split(" ", 1)[1]
         else:
             with session_scope() as db:

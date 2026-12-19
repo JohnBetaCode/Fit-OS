@@ -238,7 +238,7 @@ def register(sub) -> None:
     ph = sub.add_parser("photos", help="body and meal photo library").add_subparsers(dest="photos_cmd",
                                                                                    required=True)
     pl = ph.add_parser("list", help="photos as JSON lines (with the file path, for analysis)")
-    pl.add_argument("--kind", choices=["body", "meal"])
+    pl.add_argument("--kind", choices=["body", "meal", "inbox"])
     pl.add_argument("--since", default="", help="from this date (YYYY-MM-DD)")
     pl.add_argument("--pending", action="store_true", help="only photos without an analysis")
     pl.set_defaults(fn=_photos_list)
