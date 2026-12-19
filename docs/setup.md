@@ -146,8 +146,10 @@ LLM_MODE=live
 ANTHROPIC_API_KEY=sk-ant-...
 ```
 
-A daily budget (`llm_daily_budget_usd`, default US$1, in Settings) caps spending; past it the coach switches
-off until the next day. Every call is logged with tokens and cost.
+A daily budget per person (`llm_daily_budget_usd`, default US$1, in Settings) caps spending; past it the coach
+switches off until the next day. A monthly budget for the whole server (every account together, default US$3,
+set by an admin on Integrations › Claude or `LLM_MONTHLY_BUDGET_USD` in `.env`) switches it off until the 1st.
+Every call is logged with tokens and cost. Also set a spend limit in the Anthropic Console: that is the hard one.
 
 ## Configuration reference
 

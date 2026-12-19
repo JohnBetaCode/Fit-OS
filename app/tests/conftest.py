@@ -16,6 +16,7 @@ os.environ.setdefault("DEFAULT_LANGUAGE", "es")
 
 import pytest  # noqa: E402
 
+from fitos.coach import llm  # noqa: E402
 from fitos.core import accounts, tenancy  # noqa: E402
 from fitos.core import db as dbmod  # noqa: E402
 from fitos.core.models import Base  # noqa: E402
@@ -36,6 +37,7 @@ def fresh_db():
     Base.metadata.create_all(eng)
     fake = waclient.FakeWaha()
     waclient.set_client(fake)
+    llm.reset_month_cache()  # a server-wide total cached for 60 s must not leak between tests
     set_lang(None)
     yield
     set_lang(None)

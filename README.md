@@ -68,8 +68,8 @@ in a SQLite file you own and encrypted backups only you can open.
 - **WHOOP (optional)**: each person links their WHOOP in Integrations (official API, OAuth: Fit-OS never sees
   the password). Recovery, HRV, resting heart rate, sleep and day strain come in every hour; the morning
   message turns the day's recovery into a call (push, as planned, or ease off) and Progress shows it.
-- **Coach** chat with Claude when enabled, with a daily budget; **Integrations** placeholders for Whoop,
-  Apple Health and Garmin.
+- **Coach** chat with Claude when enabled, with a daily budget per person and a monthly one per server;
+  **Integrations** placeholders for Whoop, Apple Health and Garmin.
 
 <table>
   <tr>

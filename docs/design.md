@@ -590,6 +590,7 @@ Phase 1 (coach v0) includes the read tools plus `propose_session`, `swap_exercis
   - PDF content is untrusted data: its extraction call has no tools.
   - On labs, the coach informs and suggests seeing a doctor for out-of-range values; it neither diagnoses nor prescribes.
   - Cap `llm_daily_budget_usd` (default 1.00): above it, deterministic mode with a notice.
+  - Server-wide monthly cap (all accounts, default 3.00; Integrations › Claude or `LLM_MONTHLY_BUDGET_USD`): above it, the same until the 1st.
 - **Cost** (Opus 5.5: USD 4/20 per MTok, cache read 0.20): a turn with one or two tools ≈ USD 0.02–0.05; daily plan ≈ 0.05; weekly report ≈ 0.10. With 5–10 turns a day, **≈ USD 5–15 per month**. A gym session costs almost nothing: it goes through regex.
 
 ## 9. Labs

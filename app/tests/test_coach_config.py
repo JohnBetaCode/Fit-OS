@@ -72,3 +72,23 @@ def test_non_admins_get_403(env, monkeypatch):
     with TestClient(app, follow_redirects=False) as c:
         assert c.post("/integraciones/claude", data={"mode": "live", "model": "", "api_key": "x"}).status_code == 403
         assert c.post("/integraciones/claude/quitar").status_code == 403
+
+
+def test_admin_form_saves_the_monthly_budget(env):
+    with TestClient(app, follow_redirects=False) as c:
+        r = c.post("/integraciones/claude", data={"mode": "", "model": "", "api_key": "", "monthly_budget": "2,5"})
+        assert r.status_code == 303
+        assert llm.monthly_budget() == 2.5
+        page = c.get("/integraciones").text
+        assert "Este mes (todas las cuentas):" in page and "de 2.50" in page
+        c.post("/integraciones/claude", data={"mode": "", "model": "", "api_key": ""})  # empty keeps it
+    assert llm.monthly_budget() == 2.5
+
+
+@pytest.mark.parametrize("bad", ["abc", "-1", "1001", "nan"])
+def test_bad_monthly_budget_is_refused(env, bad):
+    llm.save_config(mode=None, model=None, key=None, monthly_budget="2")
+    with TestClient(app, follow_redirects=False) as c:
+        r = c.post("/integraciones/claude", data={"mode": "", "model": "", "api_key": "", "monthly_budget": bad})
+        assert r.status_code == 400
+    assert llm.monthly_budget() == 2.0

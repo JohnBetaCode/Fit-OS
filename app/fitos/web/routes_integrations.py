@@ -58,7 +58,7 @@ async def integrations_page(request: Request, db: Session = Depends(get_db)):
 
     return render(request, "integrations.html", "integraciones", waha=waha_health, gym_chat=bool(gym_chat()),
                   llm_mode=llm.config()["mode"], llm_cfg=llm.config(), llm_models=list(llm.PRICES),
-                  llm_spent=spent_today_usd(),
+                  llm_spent=spent_today_usd(), llm_month=llm.spent_month_usd(), month_budget=llm.monthly_budget(),
                   budget=float(prefs.get(db, "llm_daily_budget_usd")),
                   renpho_email=renpho.linked_email(), renpho_status=_status(db, renpho.STATUS_PREF),
                   whoop_ready=whoop.configured(), whoop_linked=whoop.linked(), whoop_source=whoop.app_source(),
@@ -132,12 +132,14 @@ def _is_admin(request: Request) -> bool:
 
 
 @router.post("/integraciones/claude")
-def claude_save(request: Request, mode: str = Form(""), model: str = Form(""), api_key: str = Form("")):
-    """Admin: turn the coach on or off, pick its model and store the Anthropic key (encrypted; never shown)."""
+def claude_save(request: Request, mode: str = Form(""), model: str = Form(""), api_key: str = Form(""),
+                monthly_budget: str = Form("")):
+    """Admin: turn the coach on or off, pick its model, store the Anthropic key (encrypted; never shown) and
+    the server's monthly budget."""
     if not _is_admin(request):
         raise HTTPException(403)
     try:
-        llm.save_config(mode, model, api_key)
+        llm.save_config(mode, model, api_key, monthly_budget)
     except ValueError as e:
         raise HTTPException(400, _("Valor no válido: {value}", value=str(e)[:40])) from e
     return _back("claude")

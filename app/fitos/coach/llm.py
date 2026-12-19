@@ -110,19 +110,31 @@ def config() -> dict:
             "key_source": "env" if s.anthropic_api_key else ("web" if saved.get("api_key") else None)}
 
 
-def save_config(mode: str | None, model: str | None, key: str | None) -> None:
-    """Admin: store mode / model / key (an empty value keeps what was there). Raises ValueError on bad values."""
+def save_config(mode: str | None, model: str | None, key: str | None, monthly_budget: str | None = None) -> None:
+    """Admin: store mode / model / key / monthly budget (an empty value keeps what was there). Raises ValueError
+    on bad values; a budget must be a number of USD in [0, 1000] ("2,5" works)."""
     from ..integrations import common  # noqa: PLC0415
 
     mode, model, key = (mode or "").strip(), (model or "").strip(), (key or "").strip()
+    raw = (monthly_budget or "").strip().replace(",", ".")
     if mode and mode not in WEB_MODES:
         raise ValueError(mode)
     if model and model not in PRICES:
         raise ValueError(model)
     if len(key) > 300:
         raise ValueError("key")
+    budget = None
+    if raw:
+        try:
+            budget = float(raw)
+        except ValueError:
+            raise ValueError(raw) from None
+        if not 0 <= budget <= 1000:  # also refuses nan
+            raise ValueError(raw)
     new = dict(_saved())
     new.update({k: v for k, v in (("mode", mode), ("model", model), ("api_key", key)) if v})
+    if budget is not None:
+        new["monthly_budget"] = budget
     common.server_vault_write(VAULT, new)
     set_llm(None)
 
