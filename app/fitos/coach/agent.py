@@ -275,8 +275,12 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
     with session_scope() as db:
         outcome = pending.take_outcome(db, channel)
         thread = _thread_for(db, channel, thread_id)
-        tid = thread.id
         room = max(0, MAX_PICTURES - _pictures_in(db, thread))
+        if channel == "wa" and photo_ids and room < len(photo_ids):  # the day's conversation is full of pictures:
+            thread.closed_at = utcnow()  # a fresh one sees this picture (and can file it)
+            thread = _thread_for(db, channel, None)
+            room = MAX_PICTURES
+        tid = thread.id
         content, visible = _user_content(text, list(photo_ids or []), room)
         _append(db, thread, "user", content, visible=visible)
         _append(db, thread, "system", _ficha(db, channel, outcome, tid))

@@ -592,8 +592,10 @@ Phase 1 (coach v0) includes the read tools plus `propose_session`, `swap_exercis
   (`{"type": "image", "source": {"type": "fitos_photo", "photo_id": N}}`), expanded on every send into the same
   base64 JPEG (a cached copy, longest edge 1568 px), so the resent history stays identical. A deleted picture
   becomes a fixed text, and so does one ffmpeg couldn't convert (remembered, never retried). A conversation
-  carries at most 20 pictures (every turn resends them, and requests cap at 32 MB); past that a picture is
-  stored as a line naming it. If the call fails or is refused, the caption rule files the picture; one with no
+  carries at most 20 pictures (every turn resends them, and requests cap at 32 MB): on WhatsApp a full day's
+  conversation is closed and the next picture opens a fresh one; in a web conversation, past that a picture is
+  stored as a line naming it. Strict tool schemas avoid nullable types where 0 can mean "not given" (cardio
+  details, a target weight): the API refuses more than 16 union-typed parameters. If the call fails or is refused, the caption rule files the picture; one with no
   caption is dropped and the person asked to send it again with a word (a guess would put meals among the
   progress photos).
 - **Dynamic context**: never in `system`. After the user's first message in the thread, a `role: "system"` message is appended with the "card" (date, profile summary, program, today's plan); when the session state changes another short one is appended, always right after that turn's user message (the API requires it to follow a `user` and be last or precede an `assistant`). They are never deleted.

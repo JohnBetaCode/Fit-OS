@@ -252,12 +252,20 @@ async def test_the_coach_sees_the_picture(fake_llm, db_photo):
         assert row.content[0] == {"type": "image", "source": {"type": "fitos_photo", "photo_id": db_photo.id}}
 
 
-async def test_a_day_thread_carries_a_limited_number_of_pictures(fake_llm, db_photo, monkeypatch):
-    """Every turn resends the day's pictures: past the cap a picture is kept as text, so the request never grows
-    past the API's size limit and the history already sent never changes."""
+async def test_a_web_conversation_carries_a_limited_number_of_pictures(fake_llm, db_photo, monkeypatch):
+    """Every turn resends the conversation's pictures: past the cap a picture is kept as text, so the request
+    never grows past the API's size limit and the history already sent never changes."""
+    from fitos.core.models import ChatThread
+    from fitos.core.timeutil import local_today
+
     monkeypatch.setattr(agent, "MAX_PICTURES", 2)
+    with session_scope() as db:
+        t = ChatThread(channel="web", day=local_today(), title="x")
+        db.add(t)
+        db.flush()
+        tid = t.id
     for _ in range(3):
-        await agent.coach_turn("", photo_ids=[db_photo.id])
+        await agent.coach_turn("", channel="web", thread_id=tid, photo_ids=[db_photo.id])
     assert len(_images(fake_llm.calls[-1])) == 2
     with session_scope() as db:
         last = db.scalars(select(ChatMessage).where(ChatMessage.role == "user").order_by(ChatMessage.id.desc())).first()
@@ -465,6 +473,21 @@ async def test_a_rejected_history_starts_a_fresh_thread(fake_llm, monkeypatch):
                                            .order_by(ChatMessage.seq))] == ["user", "system", "assistant"]
 
 
+async def test_a_full_whatsapp_day_starts_a_fresh_conversation_for_the_next_picture(fake_llm, db_photo,
+                                                                                    monkeypatch):
+    """WhatsApp has one conversation a day: rather than a blind coach (and an unfiled picture), a full one is
+    closed and the picture opens a new one."""
+    from fitos.core.models import ChatThread
+
+    monkeypatch.setattr(agent, "MAX_PICTURES", 1)
+    await agent.coach_turn("", photo_ids=[db_photo.id])
+    await agent.coach_turn("esta también", photo_ids=[db_photo.id])
+    assert len(_images(fake_llm.calls[-1])) == 1
+    with session_scope() as db:
+        threads = db.scalars(select(ChatThread).order_by(ChatThread.id)).all()
+        assert [t.closed_at is not None for t in threads] == [True, False]
+
+
 async def test_a_fresh_thread_after_a_refusal_has_room_for_the_picture(fake_llm, db_photo, monkeypatch):
     monkeypatch.setattr(agent, "MAX_PICTURES", 1)
     await agent.coach_turn("", photo_ids=[db_photo.id])  # the day's conversation is full now
@@ -617,7 +640,7 @@ def _union_params(node) -> int:
 
 def test_strict_tools_stay_under_the_union_type_limit():
     n = sum(_union_params(t["input_schema"]["properties"]) for t in tools.TOOLS if t.get("strict"))
-    assert n <= 15, n  # the API refuses more than 16 (live 400, 2026-12-19); keep one spare
+    assert n <= 12, n  # the API refuses more than 16 (live 400, 2026-12-19); keep room for a few more
 
 
 @pytest.mark.usefixtures("world")

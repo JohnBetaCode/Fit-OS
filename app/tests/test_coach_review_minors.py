@@ -163,3 +163,17 @@ async def test_the_rest_timer_doesnt_disarm_the_list(world, fake_llm, fake_wa): 
     with session_scope() as db:
         enqueue_text(db, "⏱️ Descanso listo", handler="rest")  # informational, asks nothing
     assert await sf.handle_text(0, "sí") == "coach_confirm"
+
+
+def test_cardio_details_from_the_coach_take_zero_as_not_given(world, db):  # noqa: F811
+    from test_coach_tools import _live
+    from test_coach_wa_fixes import _elliptical
+
+    from fitos.coach import tools
+
+    _elliptical(db)
+    plan, ws = _live(db)
+    tools.run(db, "log_cardio", {"minutes": 20, "exercise_id": "elliptical",
+                                 "details": {"level": 8, "speed_kmh": 0, "incline_pct": 0, "steps": 0,
+                                             "distance_km": 0}})
+    assert next(s for s in ws.sets if s.exercise_id == "elliptical").extra == {"level": 8}

@@ -83,12 +83,13 @@ PLAN_ITEM = _obj({"exercise": {"type": "string"}, "sets": {"type": "integer"},
                   "reps": {"type": ["array", "null"], "items": {"type": "integer"}}, "rir": NUL_INT,
                   "weight_kg": NUL_NUM, "minutes": {"type": ["array", "null"], "items": {"type": "number"}},
                   "note": NUL_STR})
-CARDIO = _obj({"level": NUL_NUM, "speed_kmh": NUL_NUM, "incline_pct": NUL_NUM, "steps": NUL_INT,
-               "distance_km": NUL_NUM})
+# plain numbers, 0 = not given: a nullable type counts against the API's strict union limit (16)
+CARDIO = _obj({"level": {"type": "number"}, "speed_kmh": {"type": "number"}, "incline_pct": {"type": "number"},
+               "steps": {"type": "integer"}, "distance_km": {"type": "number"}})
 TOOLS += [
     {"name": "log_cardio", "description": "Registra cardio hecho (minutos y detalles de la máquina) en el entreno "
      "de hoy: en `exercise_id` (la máquina; si no estaba en el plan, se agrega sola; si el entreno ya terminó, se "
-     "suma a él) o en el actual. No pide confirmación.",
+     "suma a él) o en el actual. En `details`, 0 = no lo dijo. No pide confirmación.",
      "input_schema": _obj({"minutes": {"type": "number"}, "exercise_id": NUL_STR, "details": CARDIO})},
     {"name": "put_day_plan", "description": "Escribe el plan de un día (date YYYY-MM-DD, hoy o futuro) con exactamente estos "
      "ejercicios; reemplaza un plan no empezado de ese día. Cada ítem: ejercicio (id del catálogo), series, reps "
@@ -488,7 +489,7 @@ def log_cardio(db: Session, a: dict) -> dict:
     minutes = float(a.get("minutes") or 0)
     if not 1 <= minutes <= 300:
         raise ToolError(_("minutos fuera de rango: {n}", n=minutes))
-    details = dict(a.get("details") or {})
+    details = {k: v for k, v in (a.get("details") or {}).items() if v}  # 0 (or null): not given
     ws = _today_workout(db)
     if ws.state not in tr.ACTIVE_STATES:  # today's workout already closed: append to it
         if not a.get("exercise_id"):
