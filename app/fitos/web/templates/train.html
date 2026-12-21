@@ -197,10 +197,12 @@
         <form method="post" action="/entreno/series" class="grid grid-cols-3 sm:grid-cols-6 gap-2 items-end">
           <input type="hidden" name="item_id" value="{{ it.id }}">
           <label><span class="label">{{ _("Minutos") }}</span><input name="minutes" value="{{ dur[-1] if dur is iterable else dur }}" class="input" inputmode="decimal" required></label>
-          <label><span class="label">{{ _("Nivel") }}</span><input name="level" class="input" inputmode="decimal" placeholder="—"></label>
+          {% set level_box %}<label><span class="label">{{ _("Nivel") }}</span><input name="level" class="input" inputmode="decimal" placeholder="—"></label>{% endset %}
+          {% if not r.speed_first %}{{ level_box }}{% endif %}
           <label><span class="label">km/h</span><input name="speed_kmh" class="input" inputmode="decimal" placeholder="—"></label>
           <label><span class="label">{{ _("Incl. %") }}</span><input name="incline_pct" class="input" inputmode="decimal" placeholder="—"></label>
           <label><span class="label">{{ _("Pasos") }}</span><input name="steps" class="input" inputmode="numeric" placeholder="—"></label>
+          {% if r.speed_first %}{{ level_box }}{% endif %}
           <button class="btn btn-accent justify-center">✓</button>
         </form></details>
         {% endif %}

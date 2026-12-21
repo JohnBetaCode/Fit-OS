@@ -116,6 +116,7 @@ def train(request: Request, plan: int | None = None, nuevo: int = 0, descanso: i
             left = 0 if it.status in ("skipped", "done") else max(0, (1 if timed else it.sets) - len(done))
             rows.append({"it": it, "sets": done, "current": current is not None and it.id == current.id,
                          "timed": timed, "prev": prev, "left": left,
+                         "speed_first": timed and wk.is_treadmill(it.exercise),
                          "best": None if timed else _best_set(db, it.exercise_id),
                          "prefill": done[-1] if done else (prev[0] if prev else None)})
         # in progress (sets, still open) first, then what's left untouched, finished ones at the end

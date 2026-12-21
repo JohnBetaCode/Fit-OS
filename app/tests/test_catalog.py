@@ -284,3 +284,16 @@ def test_history_hook(client):
 def test_source_lock_parses():
     data = yaml.safe_load((EQ_MAP.parent / "source.lock").read_text())
     assert data["repo"].startswith("https://github.com/") and data["commit"]
+
+
+def test_import_repairs_the_mangled_degree_sign(db, tmp_path):
+    """The dataset ships "sled 45в° leg press": the degree sign decoded as cp1251, then lowercased."""
+    shutil.copytree(SRC, tmp_path / "src")
+    path = tmp_path / "src" / "data" / "exercises.json"
+    records = json.loads(path.read_text())
+    records[0]["name"] = "sled 45в° leg press"
+    path.write_text(json.dumps(records, ensure_ascii=False))
+    import_catalog(db, tmp_path / "src", ENRICH, EQ_MAP)
+    ex = db.get(Exercise, str(records[0]["id"]))
+    assert ex.name_en == "sled 45° leg press"
+    assert "%D0%B2" not in ex.youtube_url

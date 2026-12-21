@@ -105,6 +105,16 @@ def load_equipment_map(path: Path) -> dict[str, str]:
     return {str(k).strip().lower(): str(v) for k, v in (yaml.safe_load(Path(path).read_text()) or {}).items()}
 
 
+# The dataset's text was decoded as cp1251 somewhere upstream and then lowercased ("45в°" for "45°").
+MANGLED = {"в°": "°"}
+
+
+def clean_name(name: str) -> str:
+    for bad, good in MANGLED.items():
+        name = name.replace(bad, good)
+    return name
+
+
 def youtube_search_url(name_en: str) -> str:
     return f"https://www.youtube.com/results?search_query={quote_plus(name_en)}+technique"
 
@@ -140,7 +150,7 @@ def import_catalog(
         target = (rec.get("target") or "").strip().lower()
         enr = enrichment.get(ex_id)
 
-        ex.name_en = rec["name"]
+        ex.name_en = clean_name(rec["name"])
         ex.target_raw = target or None
         ex.body_part = rec.get("body_part")
         ex.equipment_raw = equipment_raw or None
@@ -152,7 +162,7 @@ def import_catalog(
         ex.media_thumb = f"{ex_id}.jpg"
         ex.media_gif = rec.get("gif_url")
         ex.attribution = rec.get("attribution")
-        ex.youtube_url = youtube_search_url(rec["name"])
+        ex.youtube_url = youtube_search_url(ex.name_en)
         for field in ENRICHED_FIELDS:
             default: Any = [] if field in _LIST_FIELDS else None
             value = (enr or {}).get(field, default)

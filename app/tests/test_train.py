@@ -244,6 +244,23 @@ def test_cardio_logs_duration_and_machine_details(db, world):
     assert st.duration_s == 900 and st.extra == {"speed_kmh": 4.5, "incline_pct": 15.0, "steps": 1000}
 
 
+def test_treadmill_asks_for_speed_before_level(db, world):
+    """On a treadmill the first box after the minutes is km/h: people typed their speed into "Nivel"."""
+    from factories import make_exercise
+
+    make_exercise(db, "walk_treadmill", name="walking on incline treadmill", muscle="cardio", pattern="cardio",
+                  tag="machine", load_kind="duration")
+    plan = tr.put_custom_plan(db, DAY, "Cardio", [{"exercise": "walk_treadmill", "sets": 1, "minutes": [20, 20]},
+                                                  {"exercise": "goblet_squat", "sets": 1, "minutes": [15, 15]}])
+    tr.start_session(db, plan, source="web")
+    db.commit()
+    with TestClient(app, follow_redirects=False) as c:
+        live = c.get("/entreno").text
+    tread, other = live.split(f'name="item_id" value="{plan.items[1].id}"')
+    assert tread.rindex('name="speed_kmh"') < tread.rindex('name="level"')
+    assert other.index('name="level"') < other.index('name="speed_kmh"')
+
+
 async def test_idle_empty_session_is_discarded_not_completed(db, world):
     from datetime import timedelta
 

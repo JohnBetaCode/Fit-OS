@@ -174,6 +174,15 @@ def is_cardio(ex: Exercise) -> bool:
     return ex.load_kind == "duration" and ex.movement_pattern == "cardio"
 
 
+TREADMILL_WORDS = ("treadmill", "cinta", "caminadora", "trotadora")
+
+
+def is_treadmill(ex: Exercise) -> bool:
+    """A treadmill is set by speed (km/h), not by a resistance level."""
+    names = f"{ex.name_en or ''} {ex.name_es or ''}".lower()
+    return is_cardio(ex) and any(w in names for w in TREADMILL_WORDS)
+
+
 def cardio_minutes(minutes: int | None) -> list[int]:
     return [int(minutes), int(minutes)] if minutes else [20, 25]
 
