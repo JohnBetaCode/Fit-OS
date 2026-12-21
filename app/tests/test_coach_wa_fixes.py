@@ -12,6 +12,7 @@ from fitos.catalog.service import search_loose
 from fitos.coach import tools
 from fitos.core.models import PlannedItem
 from fitos.training import assist
+from fitos.training import service as tr
 from fitos.wa import cards
 
 # ── search ──────────────────────────────────────────────────────────────────
@@ -64,3 +65,61 @@ def test_minutes_on_a_lift_are_refused(world, db):  # noqa: F811
     _live(db)
     with pytest.raises(tools.ToolError):
         tools.run(db, "add_exercise", {"exercise_id": "crunch", "weight_kg": 0, "minutes": 15})
+
+
+# ── logging what was done ───────────────────────────────────────────────────
+
+def test_log_set_adds_a_missing_exercise(world, db):  # noqa: F811
+    plan, ws = _live(db)
+    tools.run(db, "log_set", {"sets": [{"reps": 8, "weight_kg": 50, "rir": 2}], "exercise_id": "bb_squat"})
+    assert [s.exercise_id for s in ws.sets] == ["bb_squat"] and "bb_squat" in [i.exercise_id for i in plan.items]
+
+
+def test_log_twice_adds_the_exercise_once(world, db):  # noqa: F811
+    plan, ws = _live(db)
+    for _ in range(2):
+        tools.run(db, "log_set", {"sets": [{"reps": 8, "weight_kg": 50, "rir": 2}], "exercise_id": "bb_squat"})
+    assert [i.exercise_id for i in plan.items].count("bb_squat") == 1 and len(ws.sets) == 2
+
+
+def test_log_cardio_adds_the_machine(world, db):  # noqa: F811
+    _elliptical(db)
+    plan, ws = _live(db)
+    tools.run(db, "log_cardio", {"minutes": 20, "exercise_id": "elliptical"})
+    assert [(s.exercise_id, s.duration_s) for s in ws.sets] == [("elliptical", 1200)]
+
+
+def test_log_cardio_after_the_workout_closed(world, db):  # noqa: F811
+    _elliptical(db)
+    plan, ws = _live(db)
+    tr.finish_session(db, ws)
+    tools.run(db, "log_cardio", {"minutes": 20, "exercise_id": "elliptical",
+                                 "details": {"level": 8, "speed_kmh": None, "incline_pct": None, "steps": None,
+                                             "distance_km": None}})
+    tools.run(db, "log_set", {"sets": [{"reps": 10, "weight_kg": 24, "rir": 1}], "exercise_id": "db_curl"})
+    assert ws.state == "completed" and {(s.exercise_id, s.duration_s or s.reps) for s in ws.sets} >= \
+        {("elliptical", 1200), ("db_curl", 10)}
+    cardio = next(s for s in ws.sets if s.exercise_id == "elliptical")
+    assert cardio.extra == {"level": 8} and db.get(PlannedItem, cardio.planned_item_id).slot["duration_min"]
+
+
+def test_add_set_puts_a_missing_exercise_in_the_plan(world, db):  # noqa: F811
+    # found 2026-12-21: sets added to a closed workout for an exercise outside the plan had no planned item, so
+    # after reopening the workout they vanished from the live view and its totals
+    plan, ws = _live(db)
+    tr.finish_session(db, ws)
+    st = tr.add_set(db, ws, "bb_squat", 8, 50.0, 2)
+    item = db.get(PlannedItem, st.planned_item_id)
+    assert item.exercise_id == "bb_squat" and item.status == "done"
+
+
+def test_log_without_any_workout_today_still_refuses(world, db):  # noqa: F811
+    with pytest.raises(tools.ToolError):
+        tools.run(db, "log_set", {"sets": [{"reps": 8, "weight_kg": 50}], "exercise_id": "bb_squat"})
+
+
+def test_log_after_the_workout_closed_needs_the_exercise(world, db):  # noqa: F811
+    plan, ws = _live(db)
+    tr.finish_session(db, ws)
+    with pytest.raises(tools.ToolError):
+        tools.run(db, "log_set", {"sets": [{"reps": 8, "weight_kg": 50, "rir": 2}], "exercise_id": None})

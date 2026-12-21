@@ -92,6 +92,13 @@ def active_session(db: Session) -> WorkoutSession | None:
     )
 
 
+def today_session(db: Session) -> WorkoutSession | None:
+    """The workout in progress, else the last one dated today (already closed): where today's sets go."""
+    return active_session(db) or db.scalar(
+        select(WorkoutSession).where(WorkoutSession.date == local_today()).order_by(WorkoutSession.id.desc()).limit(1)
+    )
+
+
 def start_session(db: Session, plan: PlannedSession, source: str = "wa") -> WorkoutSession:
     current = active_session(db)
     if current:
@@ -379,8 +386,12 @@ def _e1rm_for(ex: Exercise | None, weight: float | None, reps: int | None, rir: 
     return progression.e1rm(weight, reps, rir) if weight and reps else None
 
 
-def _check_set(reps: int, weight_kg: float | None, rir: float | None) -> None:
-    if not 1 <= reps <= 100:
+def _check_set(reps: int | None, weight_kg: float | None, rir: float | None, duration_s: int | None = None) -> None:
+    if reps is None and duration_s is None:
+        raise ValueError(_("Valores fuera de rango"))
+    if reps is not None and not 1 <= reps <= 100:
+        raise ValueError(_("Valores fuera de rango"))
+    if duration_s is not None and not 1 <= duration_s <= 18000:
         raise ValueError(_("Valores fuera de rango"))
     if weight_kg is not None and not 0 <= weight_kg <= 500:
         raise ValueError(_("Valores fuera de rango"))
@@ -465,17 +476,25 @@ def delete_set(db: Session, st: WorkoutSet, actor: str = "user") -> None:
     recompute_prs(db, [ex_id])
 
 
-def add_set(db: Session, ws: WorkoutSession, exercise_id: str, reps: int, weight_kg: float | None,
-            rir: float | None, actor: str = "user") -> WorkoutSet:
-    """Append a set the user forgot to log (or logged wrong) to a workout, after the last one of that exercise."""
-    _check_set(reps, weight_kg, rir)
+def add_set(db: Session, ws: WorkoutSession, exercise_id: str, reps: int | None, weight_kg: float | None,
+            rir: float | None, actor: str = "user", duration_s: int | None = None) -> WorkoutSet:
+    """Append a set the user forgot to log (or logged wrong) to a workout, after the last one of that exercise.
+    An exercise that isn't in the workout's plan joins it (done), so the set shows in the live view and totals."""
+    _check_set(reps, weight_kg, rir, duration_s)
     ex = db.get(Exercise, exercise_id)
     if ex is None:
         raise LookupError(exercise_id)
     item = next((it for it in (ws.planned.items if ws.planned else []) if it.exercise_id == exercise_id), None)
+    if item is None and ws.planned is not None:
+        from .assist import append_item
+
+        item = append_item(db, ws.planned, ex, minutes=round(duration_s / 60) if duration_s else None,
+                           status="done" if ws.state == "completed" else None)
+    elif item is not None and item.status == "skipped":
+        item.status = "done"
     n = sum(1 for s in ws.sets if s.exercise_id == exercise_id and not s.is_warmup)
     st = WorkoutSet(session_id=ws.id, planned_item_id=item.id if item else None, exercise_id=exercise_id,
-                    set_idx=n + 1, reps=reps, weight_kg=weight_kg, rir=rir, raw_text=None,
+                    set_idx=n + 1, reps=reps, weight_kg=weight_kg, rir=rir, duration_s=duration_s, raw_text=None,
                     target_rep_min=item.rep_min if item else None, target_rep_max=item.rep_max if item else None,
                     target_weight_kg=item.target_weight_kg if item else None,
                     target_rir=item.target_rir if item else None)

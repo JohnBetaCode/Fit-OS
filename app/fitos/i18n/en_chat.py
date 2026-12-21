@@ -190,6 +190,7 @@ EN: dict[str, str] = {
     "{name} no es posible con el equipo de {place}": "{name} isn't possible with the equipment at {place}",
     "no hay sesión activa": "no active session",
     "no hay ejercicio actual": "no current exercise",
+    "el entreno de hoy ya terminó: di qué ejercicio": "today's workout is already closed: say which exercise",
     "set fuera de rango: {set}": "set out of range: {set}",
     "peso fuera de rango: {kg}": "weight out of range: {kg}",
     "los minutos son solo para cardio": "minutes are only for cardio",

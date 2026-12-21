@@ -141,8 +141,10 @@ def test_log_set_can_target_any_exercise_of_today(world, db):  # noqa: F811
     out = tools.run(db, "log_set", {"sets": [{"reps": 12, "weight_kg": 12, "rir": 2}], "exercise_id": "db_curl"})
     assert out["exercise"] and [s.exercise_id for s in ws.sets] == ["db_curl"]
     assert tr.current_item(db, ws).exercise_id == "db_row"  # the current one stays
+    tools.run(db, "log_set", {"sets": [{"reps": 8, "weight_kg": 50, "rir": 2}], "exercise_id": "bb_squat"})
+    assert "bb_squat" in [i.exercise_id for i in plan.items]  # done but not planned: it joins the plan
     with pytest.raises(tools.ToolError):
-        tools.run(db, "log_set", {"sets": [{"reps": 8, "weight_kg": 50, "rir": 2}], "exercise_id": "bb_squat"})
+        tools.run(db, "log_set", {"sets": [{"reps": 8, "weight_kg": 50, "rir": 2}], "exercise_id": "nope"})
 
 
 def test_log_cardio_minutes(world, db):  # noqa: F811

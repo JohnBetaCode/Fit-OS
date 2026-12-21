@@ -67,8 +67,9 @@ TOOLS: list[dict] = [
      "(usa find_alternatives antes). El peso objetivo lo recalcula el sistema.",
      "input_schema": _obj({"planned_item_id": {"type": "integer"}, "new_exercise_id": {"type": "string"},
                            "reason": {"type": "string"}})},
-    {"name": "log_set", "description": "Registra sets en la sesión activa (solo si el usuario los dio en lenguaje "
-     "libre y no como comando): en el ejercicio actual, o en `exercise_id` si es otro ejercicio del plan de hoy. "
+    {"name": "log_set", "description": "Registra sets que el usuario dice que hizo (en lenguaje libre, no como "
+     "comando) en el entreno de hoy: en el ejercicio actual, o en `exercise_id` (si no estaba en el plan, se agrega "
+     "solo; si el entreno ya terminó, se suma a él y `exercise_id` es obligatorio). No pide confirmación. "
      "weight_kg por mancuerna si son mancuernas. Si no te dijo las reps o el peso, pregunta: no los inventes.",
      "input_schema": _obj({"sets": {"type": "array", "items": _obj({"reps": {"type": "integer"},
                            "weight_kg": NUL_NUM, "rir": NUL_NUM})}, "exercise_id": NUL_STR})},
@@ -85,8 +86,9 @@ PLAN_ITEM = _obj({"exercise": {"type": "string"}, "sets": {"type": "integer"},
 CARDIO = _obj({"level": NUL_NUM, "speed_kmh": NUL_NUM, "incline_pct": NUL_NUM, "steps": NUL_INT,
                "distance_km": NUL_NUM})
 TOOLS += [
-    {"name": "log_cardio", "description": "Registra cardio (minutos y detalles de la máquina) en la sesión activa: "
-     "en el ejercicio de cardio del plan de hoy (`exercise_id`) o en el actual.",
+    {"name": "log_cardio", "description": "Registra cardio hecho (minutos y detalles de la máquina) en el entreno "
+     "de hoy: en `exercise_id` (la máquina; si no estaba en el plan, se agrega sola; si el entreno ya terminó, se "
+     "suma a él) o en el actual. No pide confirmación.",
      "input_schema": _obj({"minutes": {"type": "number"}, "exercise_id": NUL_STR, "details": CARDIO})},
     {"name": "put_day_plan", "description": "Escribe el plan de un día (hoy o futuro) con exactamente estos "
      "ejercicios; reemplaza un plan no empezado de ese día. Cada ítem: ejercicio (id del catálogo), series, reps "
@@ -307,12 +309,14 @@ def swap_exercise(db: Session, a: dict) -> dict:
 def log_set(db: Session, a: dict) -> dict:
     from ..wa.parser import SetEntry
 
-    ws = tr.active_session(db)
-    if not ws:
-        raise ToolError(_("no hay sesión activa"))
-    item = _live_item_for(db, ws, a.get("exercise_id")) if a.get("exercise_id") else tr.current_item(db, ws)
-    if not item:
-        raise ToolError(_("no hay ejercicio actual"))
+    ws = _today_workout(db)
+    item = None
+    if ws.state in tr.ACTIVE_STATES:
+        item = _live_item_for(db, ws, a.get("exercise_id")) if a.get("exercise_id") else tr.current_item(db, ws)
+        if not item:
+            raise ToolError(_("no hay ejercicio actual"))
+    elif not a.get("exercise_id"):
+        raise ToolError(_("el entreno de hoy ya terminó: di qué ejercicio"))
     entries = []
     for s in a.get("sets") or []:
         reps, kg, rir = s.get("reps"), s.get("weight_kg"), s.get("rir")
@@ -322,6 +326,12 @@ def log_set(db: Session, a: dict) -> dict:
         entries.append(SetEntry(reps=reps, weight_kg=kg, rir=rir))
     if not entries or len(entries) > 10:
         raise ToolError(_("entre 1 y 10 sets"))
+    if item is None:  # today's workout already closed: append, as the web's "add a forgotten set" does
+        ex_id = str(a["exercise_id"])
+        out = [_service(lambda e=e: tr.add_set(db, ws, ex_id, e.reps, e.weight_kg, e.rir, actor=ACTOR.get()))
+               for e in entries]
+        return {"ok": True, "logged": [{"set": s.set_idx, "reps": s.reps, "kg": s.weight_kg} for s in out],
+                "exercise": out[0].exercise.display_name, "workout": "closed"}
     out = tr.log_sets(db, ws, item, entries, raw_text="(coach)", actor=ACTOR.get())
     return {"ok": True, "logged": [{"set": s.set_idx, "reps": s.reps, "kg": s.weight_kg} for s in out],
             "exercise": item.exercise.display_name}
@@ -433,11 +443,23 @@ def get_composition(db: Session, a: dict) -> dict:
 
 
 def _live_item_for(db: Session, ws: WorkoutSession, exercise_id: str) -> PlannedItem:
-    """The item of today's live plan with this exercise."""
+    """The item of today's live plan with this exercise; one the person did but wasn't planned joins the plan
+    (a record of what happened, so it needs no confirmation; cardio comes in minutes)."""
+    from ..training import assist
+
     for it in ws.planned.items if ws.planned else []:
         if it.exercise_id == exercise_id:
             return it
-    raise ToolError(_("{id} no está en el plan de hoy", id=exercise_id))
+    if ws.planned is None:
+        raise ToolError(_("{id} no está en el plan de hoy", id=exercise_id))
+    return _service(lambda: assist.add(db, ws.planned, exercise_id=exercise_id))
+
+
+def _today_workout(db: Session) -> WorkoutSession:
+    ws = tr.today_session(db)
+    if not ws:
+        raise ToolError(_("no hay sesión activa"))
+    return ws
 
 
 def _need_live(db: Session) -> WorkoutSession:
@@ -464,15 +486,22 @@ def _service(fn: Callable[[], Any]) -> Any:
 def log_cardio(db: Session, a: dict) -> dict:
     from ..training import assist
 
-    ws = _need_live(db)
-    item = _live_item_for(db, ws, a["exercise_id"]) if a.get("exercise_id") else tr.current_item(db, ws)
-    if item is None:
-        raise ToolError(_("no hay ejercicio actual"))
     minutes = float(a.get("minutes") or 0)
     if not 1 <= minutes <= 300:
         raise ToolError(_("minutos fuera de rango: {n}", n=minutes))
-    _service(lambda: assist.log_cardio(db, ws, item, minutes, dict(a.get("details") or {}), actor=ACTOR.get(),
-                                       raw_text="(coach)"))
+    details = dict(a.get("details") or {})
+    ws = _today_workout(db)
+    if ws.state not in tr.ACTIVE_STATES:  # today's workout already closed: append to it
+        if not a.get("exercise_id"):
+            raise ToolError(_("el entreno de hoy ya terminó: di qué ejercicio"))
+        st = _service(lambda: tr.add_set(db, ws, str(a["exercise_id"]), None, None, None, actor=ACTOR.get(),
+                                         duration_s=int(minutes * 60)))
+        st.extra = {k: v for k, v in details.items() if k in assist.CARDIO_FIELDS and v is not None} or None
+        return {"ok": True, "exercise": st.exercise.display_name, "minutes": minutes, "workout": "closed"}
+    item = _live_item_for(db, ws, a["exercise_id"]) if a.get("exercise_id") else tr.current_item(db, ws)
+    if item is None:
+        raise ToolError(_("no hay ejercicio actual"))
+    _service(lambda: assist.log_cardio(db, ws, item, minutes, details, actor=ACTOR.get(), raw_text="(coach)"))
     return {"ok": True, "exercise": item.exercise.display_name, "minutes": minutes}
 
 
