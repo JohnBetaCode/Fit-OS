@@ -236,7 +236,7 @@ async def _media_to_coach(caption: str, media: dict, wa_id: str | None) -> str:
     from ..coach import agent, pending
     from ..core.models import ProgressPhoto
 
-    pending.moved_on("wa")  # a picture instead of a yes/no: an ignored proposal is dropped, as for text
+    pending.disarm("wa")  # a picture instead of a yes/no: changes still wait, as for text
     got = await _download(media)
     if isinstance(got, str):
         return got

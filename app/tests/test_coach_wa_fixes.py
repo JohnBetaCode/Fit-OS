@@ -3,18 +3,23 @@ names, cardio as reps, logging what was done, text the set parser can't read, an
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from factories import make_exercise
-from test_coach_pending import fake_llm  # noqa: F401 (fixture)
+from sqlalchemy import select
+from test_coach_pending import _script, fake_llm  # noqa: F401 (fixture)
 from test_coach_tools import _live
 from test_days import world  # noqa: F401 (fixture)
 
 import fitos.wa.session_flow as sf
+from fitos.body import days
 from fitos.catalog.service import search_loose
+from fitos.coach import agent, pending, tools
 from fitos.coach import llm as llm_mod
-from fitos.coach import tools
 from fitos.core.db import session_scope
-from fitos.core.models import PlannedItem
+from fitos.core.models import PlannedItem, WaMessage
+from fitos.core.timeutil import local_today
 from fitos.training import assist
 from fitos.training import service as tr
 from fitos.wa import cards
@@ -143,3 +148,90 @@ async def test_unread_text_with_the_coach_off_gets_the_examples(world, fake_wa):
     with session_scope() as db:
         _live(db)
     assert await sf.handle_text(0, "Hice elliptical 20min") == "parse_fail"
+
+
+# ── confirmations ───────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize(("text", "said"), [
+    ("Siiii hp", "yes"), ("daleee parce", "yes"), ("de una", "yes"), ("sisas", "yes"), ("nooo", "no"),
+    ("listo", "yes"), ("si, todo", "yes"),
+    ("sí, el primero", None), ("si pero con 40", None), ("no se", None)])
+def test_classify_tolerant(text, said):
+    assert pending.classify(text) == said
+
+
+def _last_out() -> str:
+    with session_scope() as db:
+        return db.scalar(select(WaMessage.body).where(WaMessage.direction == "out").order_by(WaMessage.id.desc()))
+
+
+def _cards(fake) -> list[str]:
+    return [m["content"] for m in fake.calls[-1]["messages"] if m["role"] == "system"]
+
+
+async def test_changes_add_up_across_turns_and_one_yes_applies_them(world, fake_llm, fake_wa):  # noqa: F811
+    d1, d2 = local_today() + timedelta(days=2), local_today() + timedelta(days=3)
+    _script(fake_llm, ("rest_day", {"date": d1.isoformat()}))
+    await sf.handle_text(0, "descanso el " + d1.isoformat())
+    _script(fake_llm, ("rest_day", {"date": d2.isoformat()}))
+    await sf.handle_text(0, "y también el " + d2.isoformat())
+    assert await sf.handle_text(0, "Siiii hp") == "coach_confirm"
+    with session_scope() as db:
+        assert {d1, d2} <= set(days.between(db, d1, d2))
+
+
+async def test_pending_line_lists_every_pending_change(world, fake_llm, fake_wa):  # noqa: F811
+    d1, d2 = local_today() + timedelta(days=2), local_today() + timedelta(days=3)
+    _script(fake_llm, ("rest_day", {"date": d1.isoformat()}), reply="Listo, queda registrado.")
+    await sf.handle_text(0, "descanso el " + d1.isoformat())
+    _script(fake_llm, ("rest_day", {"date": d2.isoformat()}), reply="Va.")
+    await sf.handle_text(0, "y también el " + d2.isoformat())
+    out = _last_out()
+    with session_scope() as db:
+        summaries = [c["summary"] for c in pending.get(db, "wa")["calls"]]
+    assert len(summaries) == 2 and out.startswith("Va.") and out.rstrip().endswith("(sí/no)")
+    assert all(s in out.split("\n\n")[-1] for s in summaries)  # the code's line, not the model's words
+
+
+async def test_the_same_change_twice_is_pending_once(world, fake_llm, fake_wa):  # noqa: F811
+    d = local_today() + timedelta(days=2)
+    for _ in range(2):
+        _script(fake_llm, ("rest_day", {"date": d.isoformat()}))
+        await sf.handle_text(0, "descanso el " + d.isoformat())
+    with session_scope() as db:
+        assert len(pending.get(db, "wa")["calls"]) == 1
+
+
+async def test_the_card_says_what_the_last_yes_applied(world, fake_llm, fake_wa):  # noqa: F811
+    d = local_today() + timedelta(days=2)
+    _script(fake_llm, ("rest_day", {"date": d.isoformat()}))
+    await sf.handle_text(0, "descanso el " + d.isoformat())
+    with session_scope() as db:
+        summary = pending.get(db, "wa")["calls"][0]["summary"]
+    assert await sf.handle_text(0, "sí") == "coach_confirm"
+    fake_llm.script = [llm_mod.fake_message([llm_mod.fake_text("Bien.")])]
+    await agent.coach_reply("¿y ahora qué?", channel="wa")
+    assert "aplicó" in _cards(fake_llm)[-1] and summary in _cards(fake_llm)[-1]
+    assert "Pendiente" not in _last_out()
+    fake_llm.script = [llm_mod.fake_message([llm_mod.fake_text("Bien.")])]
+    await agent.coach_reply("¿y luego?", channel="wa")
+    assert "aplicó" not in _cards(fake_llm)[-1]  # said once
+
+
+async def test_another_message_keeps_the_proposal(world, fake_llm, fake_wa):  # noqa: F811
+    d = local_today() + timedelta(days=2)
+    _script(fake_llm, ("rest_day", {"date": d.isoformat()}))
+    await sf.handle_text(0, "descanso el " + d.isoformat())
+    await sf.handle_text(0, "estado")  # a command answered by the app, not the coach
+    with session_scope() as db:
+        assert pending.get(db, "wa") is not None  # kept...
+    assert await sf.handle_text(0, "sí") != "coach_confirm"  # ...but a yes after another reply doesn't apply it
+    with session_scope() as db:
+        assert d not in days.between(db, d, d)
+    fake_llm.script = [llm_mod.fake_message([llm_mod.fake_text("Sigue pendiente.")])]
+    reply = await agent.coach_reply("¿qué tenía pendiente?", channel="wa")
+    assert reply.startswith("Sigue pendiente.") and reply.rstrip().endswith("(sí/no)")
+    assert await sf.handle_text(0, "sí") == "coach_confirm"  # listed again: now a yes applies it
+    with session_scope() as db:
+        assert days.between(db, d, d)[d].kind == "rest"
+

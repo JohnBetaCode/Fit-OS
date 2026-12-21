@@ -96,8 +96,9 @@ def _history(db, thread: ChatThread) -> list[dict]:
     return out
 
 
-def _ficha(db, channel: str = "wa") -> str:
-    """Contexto del momento (va como mensaje system tras el mensaje del usuario)."""
+def _ficha(db, channel: str = "wa", outcome: str | None = None) -> str:
+    """Contexto del momento (va como mensaje system tras el mensaje del usuario). `outcome`: what the person's
+    last yes/no did (`pending.take_outcome`), told once."""
     p = body.get_profile(db)
     w = body.latest_metric(db)
     plan = tr.plan_for(db, local_today())
@@ -118,23 +119,31 @@ def _ficha(db, channel: str = "wa") -> str:
         lines.append(_("No hay sesión activa."))
     from . import pending
 
+    if outcome:
+        lines.append(outcome)
     p = pending.get(db, channel)  # only this chat's: a yes typed here can only answer a proposal made here
     if p:
         lines.append(_("Propuesta pendiente, espera sí/no: {items}.", items="; ".join(c["summary"] for c in p["calls"])))
+    else:
+        lines.append(_("Nada pendiente de confirmación."))
     return _("Contexto actual (lo agrega el sistema, no el usuario):") + "\n" + "\n".join(lines)
 
 
 def _propose(name: str, args: dict, channel: str, thread_id: int, turn_id: str) -> tuple[str, bool]:
-    """A change asked in a chat: validate it with a dry run that is always rolled back, then keep it as the
-    pending proposal. The person's yes runs it (coach/pending.py)."""
+    """A change asked in a chat: validate it with a dry run that is always rolled back, then add it to the
+    pending proposal. The person's yes runs them all (coach/pending.py)."""
     from ..core.db import session_factory
     from . import pending
 
     with session_scope() as db:
-        earlier = pending.turn_calls(db, turn_id)
+        earlier = pending.calls(db, channel, thread_id)
+    same = next((c for c in earlier if c["name"] == name and c["args"] == (args or {})), None)
+    if same is not None:  # proposed again (the model forgot): it is already on the list, once
+        return _("PENDIENTE de confirmación: {summary}. La app le pide sí/no al final de tu respuesta; no digas que ya está hecho.",
+                 summary=same["summary"]), False
     s = session_factory()()
     try:
-        for call in earlier:  # the turn's earlier changes first: this one is checked and described on top of them
+        for call in earlier:  # the pending changes first: this one is checked and described on top of them
             tools.run(s, call["name"], call["args"], actor="llm")
         s.flush()
         summary = tools.summarize(s, name, args or {})
@@ -149,7 +158,7 @@ def _propose(name: str, args: dict, channel: str, thread_id: int, turn_id: str) 
         s.close()
     with session_scope() as db:
         pending.add(db, channel, thread_id, turn_id, name, args or {}, summary)
-    return _("PENDIENTE de confirmación: {summary}. Pregúntale si lo hago (sí/no) y no digas que ya está hecho.",
+    return _("PENDIENTE de confirmación: {summary}. La app le pide sí/no al final de tu respuesta; no digas que ya está hecho.",
              summary=summary), False
 
 
@@ -205,11 +214,14 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
         return None, False
     client = llm_mod.get_llm()
     content, visible = _user_content(text, list(photo_ids or []))
+    from . import pending
+
     with session_scope() as db:
+        outcome = pending.take_outcome(db, channel)
         thread = _thread_for(db, channel, thread_id)
         tid = thread.id
         _append(db, thread, "user", content, visible=visible)
-        _append(db, thread, "system", _ficha(db, channel))
+        _append(db, thread, "system", _ficha(db, channel, outcome))
         messages = _history(db, thread)
 
     final_text = ""
@@ -231,7 +243,7 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
                     thread = _thread_for(db, channel, None)
                     tid = thread.id
                     _append(db, thread, "user", content, visible=visible)
-                    _append(db, thread, "system", _ficha(db, channel))
+                    _append(db, thread, "system", _ficha(db, channel, outcome))
                     messages = _history(db, thread)
                 kw["messages"] = messages
                 try:
@@ -254,7 +266,7 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
         messages.append({"role": "assistant", "content": content})
         final_text = "".join(b.get("text", "") for b in content if b.get("type") == "text").strip()
         if resp.stop_reason == "max_tokens":
-            return (final_text or _("Me extendí demasiado."))[:WA_MAX_CHARS], False
+            return _with_pending((final_text or _("Me extendí demasiado."))[:WA_MAX_CHARS], channel), False
         uses = [b for b in content if b.get("type") == "tool_use"]
         if resp.stop_reason != "tool_use" or not uses:
             break
@@ -273,7 +285,20 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
         messages.append({"role": "user", "content": results})
     if channel == "wa" and len(final_text) > WA_MAX_CHARS:
         final_text = final_text[:WA_MAX_CHARS].rsplit("\n", 1)[0] + "\n…"
-    return final_text or None, False
+    return _with_pending(final_text, channel) or None, False
+
+
+def _with_pending(text: str, channel: str) -> str:
+    """The reply as sent: the model's words plus, while changes wait, the code's list of them (only here, never in
+    the stored thread), which arms them for a yes."""
+    from . import pending
+
+    with session_scope() as db:
+        line = pending.pending_line(db, channel)
+        if not line:
+            return text
+        pending.arm(db, channel)
+    return f"{text}\n\n{line}" if text else line
 
 
 # ── Ajuste del plan del día (una llamada, salida estructurada) ──────────────

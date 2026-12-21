@@ -302,8 +302,7 @@ async def handle_text(msg_id: int, text: str) -> str:
                 with session_scope() as db:
                     enqueue_text(db, reply, handler=outcome)
             return outcome
-        if pending.classify(text) is None:
-            pending.moved_on("wa")  # anything else: an ignored proposal is dropped
+        pending.disarm("wa")  # anything else: changes still wait, but a yes now answers the next reply
     coach_needed = False
     with session_scope() as db:
         body.ensure_defaults(db)

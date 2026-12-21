@@ -770,9 +770,7 @@ def _coach_answer(thread_id: int | None, said: str, decision: str | None = None)
 
     answered = pending.answer("web", said, decision)
     if not answered:
-        if pending.classify(said) is None:
-            pending.moved_on("web")
-        return False
+        return False  # anything else goes to the coach; the changes keep waiting (the page lists them)
     if thread_id and answered[1]:
         with session_scope() as db:
             t = db.get(ChatThread, thread_id)

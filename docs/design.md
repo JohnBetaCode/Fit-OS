@@ -599,6 +599,19 @@ Phase 1 (coach v0) includes the read tools plus `propose_session`, `swap_exercis
 - **Safety**:
   - LLM output **never mutates data except through validated tools** (Pydantic + domain limits + state checks) and everything goes to `audit_log`.
   - Structural changes (program, injuries, settings, deleting more than one set) go through `request_change` and wait for confirmation.
+  - Changes asked in a chat (plans, rest days, adding or swapping exercises) wait for a yes
+    (`coach/pending.py`): each is dry-run on top of the ones already waiting, they add up across messages for
+    30 minutes (each new one refreshes it), and one "sí" applies them all in one transaction (one "no" drops
+    them all). Every coach reply that leaves changes waiting ends with a line the code writes ("⏳ Pendiente:
+    …. ¿Lo hago? (sí/no)"), never the model, and only that reply arms them: after another reply (a command, a
+    filed picture) a typed yes answers that reply, and the next coach reply lists them again. The line goes
+    into the message sent, not into the stored thread. The coach's card says once what the last answer did
+    (applied, dropped, expired, failed), so it never believes stale history. Yes/no is read tolerantly
+    (stretched letters, "de una", "listo", filler like "hp" or "parce"); a reply with content ("sí, el primero")
+    goes to the coach.
+  - Logging what was done (`log_set`, `log_cardio`) needs no yes: an exercise that wasn't planned joins the
+    plan (cardio as one timed item), and after today's workout closed the sets join it. In a workout, text the
+    set parser can't read goes to the coach when it is on.
   - The model never invents weights.
   - PDF content is untrusted data: its extraction call has no tools.
   - On labs, the coach informs and suggests seeing a doctor for out-of-range values; it neither diagnoses nor prescribes.

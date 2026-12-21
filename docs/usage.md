@@ -57,7 +57,11 @@ commands in **both languages whatever the setting**: `busy` and `ocupada` do the
    `weight 80.5` / `peso 80.5` logs body weight, `waist 84, chest 102` / `cintura 84, pecho 102`
    logs tape measurements (waist, chest, arm, hips, thigh, neck, body fat), `ping` checks the connection, `help` /
    `ayuda` lists commands. Anything Fit-OS doesn't understand is answered with what you can write at that moment. With the coach enabled, anything else is a question for Claude ("how is my bench
-   going?", "my shoulder hurts, what should I change today?"), answered in your language.
+   going?", "my shoulder hurts, what should I change today?"), answered in your language. Tell it what you did
+   in plain words ("hice elíptica 20 min", "press en máquina 59 kg 3×10") and it logs it, adding the exercise
+   if it wasn't in the plan; exercise names work in Spanish or English, in any order. Changes (a plan, a rest
+   day, adding an exercise) wait: each coach reply ends with the list of what's waiting and `sí` / `no`
+   applies or drops all of it.
 
 5. **Photos:** with the coach on, any picture you send goes to the coach (it leaves your server for Anthropic's
    API, like the rest of the chat), with its caption. Food becomes a meal

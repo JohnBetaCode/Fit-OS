@@ -407,14 +407,14 @@ async def test_a_rejected_history_starts_a_fresh_thread(fake_llm, monkeypatch):
 
 
 @pytest.mark.usefixtures("world")
-async def test_a_picture_drops_a_stale_proposal(fake_wa, fake_llm):
+async def test_a_picture_keeps_a_pending_proposal(fake_wa, fake_llm):
     from fitos.coach import pending
 
     with session_scope() as db:
         pending.add(db, "wa", None, "t0", "rest_day", {"date": local_today().isoformat()}, "Descanso hoy")
     await _picture(fake_wa, "")
     with session_scope() as db:
-        assert pending.get(db, "wa") is None
+        assert pending.get(db, "wa") is not None  # changes keep waiting; the next coach reply lists them
 
 
 @pytest.mark.usefixtures("world")

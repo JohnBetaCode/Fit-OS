@@ -43,7 +43,8 @@ async def test_change_from_whatsapp_waits_for_yes(world, fake_llm, fake_wa):  # 
     with session_scope() as db:
         tr.put_custom_plan(db, today, "Espalda", ITEMS)
     _script(fake_llm, ("move_plan", {"from": today.isoformat(), "to": tomorrow.isoformat()}))
-    assert await agent.coach_reply("pasa el plan de hoy a mañana", channel="wa") == "¿Lo hago?"
+    reply = await agent.coach_reply("pasa el plan de hoy a mañana", channel="wa")
+    assert reply.startswith("¿Lo hago?") and "⏳" in reply  # the model's words, then the code's pending line
     result = fake_llm.calls[1]["messages"][-1]["content"][0]
     assert "PENDIENTE" in result["content"] and not result.get("is_error")
     with session_scope() as db:
@@ -142,14 +143,7 @@ async def test_an_ok_right_after_confirming_doesnt_start_the_workout(world, fake
         assert tr.active_session(db) is None
 
 
-async def test_another_message_drops_an_ignored_proposal(world, fake_llm, fake_wa):  # noqa: F811
-    d = await _propose_rest(fake_llm)
-    await sf.handle_text(0, "estado")  # the person moved on
-    with session_scope() as db:
-        assert pending.get(db, "wa") is None
-    assert await sf.handle_text(0, "sí") != "coach_confirm"
-    with session_scope() as db:
-        assert d not in days.between(db, d, d)
+# another message keeping the proposal: test_coach_wa_fixes.py::test_another_message_keeps_the_proposal
 
 
 @pytest.mark.parametrize("said", ["Sí.", "si!", "Sí porfa", "👍", "dale", "ok, hazlo"])

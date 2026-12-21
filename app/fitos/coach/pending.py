@@ -1,8 +1,12 @@
 """Changes the coach proposes in WhatsApp or the web chat wait here until the person says yes or no.
 
-One proposal per person (pref `coach_pending`): every change tool call of one coach turn, confirmed or dropped
-together. It is answered in the channel it was made in and lives `TTL`; a yes/no that arrives up to `GRACE`
+One proposal per person (pref `coach_pending`): the change tool calls of the coach's turns in one channel add
+up (each new one refreshes `TTL`) and are confirmed or dropped together. Every coach reply that leaves them
+pending ends with a line the code writes (`pending_line`), and that line "arms" them: a typed yes/no only answers
+a proposal whose list was the last thing the app said; another reply in between (a command, a filed picture)
+disarms it without dropping it, and the next coach reply lists it again. A yes/no that arrives up to `GRACE`
 after it expired gets "that expired" instead of falling through to the commands ("sí" starts today's plan).
+What the last answer did is kept (`last`) and told once to the coach in its context card (`take_outcome`).
 """
 
 from __future__ import annotations
@@ -23,15 +27,25 @@ PREF = "coach_pending"
 TTL = timedelta(minutes=30)
 GRACE = timedelta(hours=2)
 ACK = timedelta(minutes=10)  # a yes/no this soon after answering is an acknowledgement ("ok"), not a command
-YES = {"si", "ok", "okay", "yes", "yep", "sure", "dale", "hazlo", "confirmo", "va", "vale", "claro", "perfecto"}
-NO = {"no", "nop", "nope", "cancela", "cancelar", "cancel"}
-TAIL = {"porfa", "por", "favor", "gracias", "dale", "hazlo", "perfecto", "claro", "mejor", "ya", "ok", "vale",
-        "si", "no", "please", "thanks", "do", "it", "go", "ahead", "nop", "va"}
+def _squash(word: str) -> str:
+    """Stretched letters count once: "siiii" → "si", "daleee" → "dale", "nooo" → "no"."""
+    return re.sub(r"(.)\1+", r"\1", word)
+
+
+YES = {_squash(w) for w in (
+    "si", "ok", "okay", "yes", "yep", "yeah", "sure", "dale", "hazlo", "confirmo", "confirmado", "va", "vale",
+    "claro", "perfecto", "sip", "sisas", "listo", "obvio", "hagale", "venga", "correcto", "exacto")}
+NO = {_squash(w) for w in ("no", "nop", "nope", "cancela", "cancelar", "cancel")}
+TAIL = {_squash(w) for w in (
+    "porfa", "por", "favor", "gracias", "dale", "hazlo", "perfecto", "claro", "mejor", "ya", "ok", "vale", "si",
+    "no", "please", "thanks", "do", "it", "go", "ahead", "nop", "va", "hp", "parce", "bro", "man", "pues", "todo",
+    "todos", "eso", "una", "de", "listo")}
 YES_EMOJI, NO_EMOJI = ("👍", "✅", "👌", "🙌", "💪"), ("👎", "❌", "🚫")
 
 
 def classify(text: str) -> str | None:
-    """"yes", "no" or None for a short reply: "Sí.", "si porfa", "👍", "no, gracias"; never "no tengo barra"."""
+    """"yes", "no" or None for a short reply: "Sí.", "si porfa", "Siiii hp", "de una", "👍", "no, gracias";
+    never "no tengo barra" or "sí, el primero" (a reply with content goes to the coach)."""
     from ..wa.router import norm
 
     raw = (text or "").strip()
@@ -39,9 +53,11 @@ def classify(text: str) -> str | None:
         return "yes"
     if raw and all(ch in "".join(NO_EMOJI) + " \ufe0f" for ch in raw):
         return "no"
-    words = re.sub(r"[^a-z0-9 ]", " ", norm(raw)).split()
+    words = [_squash(w) for w in re.sub(r"[^a-z0-9 ]", " ", norm(raw)).split()]
     if not words or len(words) > 4:
         return None
+    if words[:2] == ["de", "una"]:
+        words = ["si", *words[2:]]
     if words[0] == "mejor" and words[1:2] == ["no"]:
         words = words[1:]
     head, tail = words[0], words[1:]
@@ -63,13 +79,19 @@ def _age(p: dict) -> timedelta:
 
 def add(db: Session, channel: str, thread_id: int | None, turn_id: str, name: str, args: dict,
         summary: str) -> None:
-    """Add one proposed call; calls of the same turn add up, a new turn starts a new proposal."""
+    """Add one proposed call to the fresh proposal of `channel` (whatever the turn), refreshing its TTL; a stale
+    one, another channel's or another web conversation's is replaced. The same call twice is kept once. A new
+    call isn't armed until a reply lists it."""
     cur = prefs.get(db, PREF) or {}
-    if cur.get("turn_id") != turn_id:
-        cur = {"turn_id": turn_id, "channel": channel, "thread_id": thread_id,
-               "created_at": utcnow().isoformat(), "calls": []}
-    cur["calls"] = [*cur.get("calls", []), {"name": name, "args": args, "summary": summary}]
-    prefs.set_(db, PREF, cur)
+    fresh = get(db, channel)
+    if fresh is None or (channel == "web" and fresh.get("thread_id") not in (None, thread_id)):
+        cur = {"channel": channel, "thread_id": thread_id, "calls": [], "last": cur.get("last")}
+    call = {"name": name, "args": args, "summary": summary}
+    calls = list(cur.get("calls") or [])
+    if not any(c["name"] == name and c["args"] == args for c in calls):
+        calls.append(call)
+    prefs.set_(db, PREF, {**cur, "turn_id": turn_id, "created_at": utcnow().isoformat(), "calls": calls,
+                          "armed": False})
 
 
 def get(db: Session, channel: str) -> dict | None:
@@ -80,20 +102,70 @@ def get(db: Session, channel: str) -> dict | None:
     return p
 
 
-def turn_calls(db: Session, turn_id: str) -> list[dict]:
-    """The calls already proposed in this coach turn (to dry-run a new one on top of them)."""
+def calls(db: Session, channel: str, thread_id: int | None = None) -> list[dict]:
+    """Every call pending in `channel` (a new one is dry-run on top of them); in the web, only this
+    conversation's (another one's is replaced by `add`)."""
+    p = get(db, channel)
+    if p is None or (channel == "web" and p.get("thread_id") not in (None, thread_id)):
+        return []
+    return list(p["calls"])
+
+
+def pending_line(db: Session, channel: str) -> str:
+    """The line that ends a coach reply while changes wait: written by the code, so the list the person says yes
+    to is always the true one ("" when nothing waits)."""
+    p = get(db, channel)
+    if p is None:
+        return ""
+    return _("⏳ Pendiente: {items}. ¿Lo hago? (sí/no)", items="; ".join(c["summary"] for c in p["calls"]))
+
+
+def arm(db: Session, channel: str) -> None:
+    """The pending list was just shown to the person: a yes/no now answers it."""
+    p = get(db, channel)
+    if p is not None and not p.get("armed"):
+        prefs.set_(db, PREF, {**p, "armed": True})
+
+
+def disarm(channel: str) -> None:
+    """Another reply went out after the list (a command, a filed picture): keep the changes, but a yes now
+    answers that reply, not them; the next coach reply lists them again."""
+    from ..core.db import session_scope
+
+    with session_scope() as db:
+        p = get(db, channel)
+        if p is not None and p.get("armed"):
+            prefs.set_(db, PREF, {**p, "armed": False})
+
+
+def _remember(db: Session, channel: str, said: str, p: dict | None, error: str | None = None) -> None:
+    """Forget the proposal but keep what the answer did, for the coach's card and for "ok" right after it."""
+    items = [c["summary"] for c in (p or {}).get("calls") or []]
+    prefs.set_(db, PREF, {"channel": channel, "answered_at": utcnow().isoformat(),
+                          "last": {"said": said, "items": items, "error": error}})
+
+
+def take_outcome(db: Session, channel: str) -> str | None:
+    """What the last answer in `channel` did, told once to the coach (then forgotten)."""
     p = prefs.get(db, PREF) or {}
-    return list(p.get("calls") or []) if p.get("turn_id") == turn_id else []
+    last = p.get("last")
+    if not last or p.get("channel") != channel:
+        return None
+    prefs.set_(db, PREF, {**p, "last": None})
+    items = "; ".join(last.get("items") or []) or "—"
+    said = last.get("said")
+    if said == "yes":
+        return _("Tu última respuesta (sí) aplicó: {items}.", items=items)
+    if said == "no":
+        return _("Tu última respuesta (no) descartó: {items}.", items=items)
+    if said == "expired":
+        return _("La propuesta expiró sin aplicarse: {items}.", items=items)
+    return _("El «sí» falló ({error}); no se aplicó nada de: {items}.", error=last.get("error") or "?", items=items)
 
 
 def expired_recently(db: Session, channel: str) -> bool:
     p = prefs.get(db, PREF)
     return bool(p) and bool(p.get("calls")) and p.get("channel") == channel and TTL < _age(p) <= TTL + GRACE
-
-
-def _answered(db: Session, channel: str) -> None:
-    """Forget the proposal but remember it was just answered (so an "ok" right after is only an acknowledgement)."""
-    prefs.set_(db, PREF, {"channel": channel, "answered_at": utcnow().isoformat()})
 
 
 def just_answered(db: Session, channel: str) -> bool:
@@ -115,8 +187,8 @@ def cancel(db: Session, channel: str) -> bool:
 
 
 def moved_on(channel: str) -> None:
-    """Another message arrived instead of a yes/no: the person moved on, so the proposal is dropped (a "sí" said
-    later for something else must not apply it)."""
+    """The finishing prompt (session RPE) owns yes/no: the proposal is dropped, so its "no" can't cancel it and a
+    later "sí" said for something else can't apply it."""
     from ..core.db import session_scope
 
     with session_scope() as db:
@@ -132,7 +204,7 @@ def confirm(db: Session, channel: str) -> list[str]:
         return []
     for call in p["calls"]:
         tools.run(db, call["name"], call["args"], actor="llm")
-    _answered(db, channel)
+    _remember(db, channel, "yes", p)
     return [call["summary"] for call in p["calls"]]  # what the person said yes to
 
 
@@ -146,15 +218,18 @@ def answer(channel: str, text: str, decision: str | None = None) -> tuple[str, s
     if said is None:
         return None
     with session_scope() as db:
-        if get(db, channel) is None:
+        p = get(db, channel)
+        if p is None:
             if expired_recently(db, channel):
-                _answered(db, channel)
+                _remember(db, channel, "expired", prefs.get(db, PREF))
                 return "coach_expired", _("Esa propuesta expiró: pídemela otra vez.")
             if just_answered(db, channel):
                 return "coach_ack", None
             return None
+        if decision is None and not p.get("armed"):
+            return None  # typed after another reply: it answers that reply, not this list
         if said == "no":
-            _answered(db, channel)
+            _remember(db, channel, "no", p)
             return "coach_cancel", _("Listo, no cambio nada.")
     try:
         with session_scope() as db:
@@ -164,8 +239,8 @@ def answer(channel: str, text: str, decision: str | None = None) -> tuple[str, s
 
         if not isinstance(e, ToolError):
             log.exception("confirming a coach proposal failed")
+        error = str(e) if isinstance(e, ToolError) else type(e).__name__
         with session_scope() as db:
-            _answered(db, channel)
-        return "coach_confirm_failed", _("No pude aplicarlo ({error}); no cambié nada.",
-                                         error=e if isinstance(e, ToolError) else type(e).__name__)
+            _remember(db, channel, "failed", p, error)
+        return "coach_confirm_failed", _("No pude aplicarlo ({error}); no cambié nada.", error=error)
     return "coach_confirm", "\n".join(_("Hecho ✅: {summary}", summary=s) for s in done)
