@@ -292,8 +292,10 @@ async def handle_text(msg_id: int, text: str) -> str:
     with session_scope() as db:
         live = tr.active_session(db)
         finishing = live is not None and live.state == "finishing"
-    if finishing:  # the RPE prompt owns yes/no ("no" = close without it)
-        pending.moved_on("wa")
+    if finishing or (live is not None and n in DONE_ITEM):
+        # the RPE prompt owns yes/no ("no" = close without it), and "listo" in a workout closes the exercise:
+        # neither answers the coach's list (it keeps waiting, and the next coach reply shows it again)
+        pending.disarm("wa")
     else:
         answered = pending.answer("wa", text)  # a yes/no to a change the coach proposed comes first
         if answered:

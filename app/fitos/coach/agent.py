@@ -96,7 +96,7 @@ def _history(db, thread: ChatThread) -> list[dict]:
     return out
 
 
-def _ficha(db, channel: str = "wa", outcome: str | None = None) -> str:
+def _ficha(db, channel: str = "wa", outcome: str | None = None, thread_id: int | None = None) -> str:
     """Contexto del momento (va como mensaje system tras el mensaje del usuario). `outcome`: what the person's
     last yes/no did (`pending.take_outcome`), told once."""
     p = body.get_profile(db)
@@ -121,12 +121,48 @@ def _ficha(db, channel: str = "wa", outcome: str | None = None) -> str:
 
     if outcome:
         lines.append(outcome)
-    p = pending.get(db, channel)  # only this chat's: a yes typed here can only answer a proposal made here
+    p = pending.mine(db, channel, thread_id)  # only this chat's: a yes typed here can only answer one made here
     if p:
         lines.append(_("Propuesta pendiente, espera sí/no: {items}.", items="; ".join(c["summary"] for c in p["calls"])))
     else:
         lines.append(_("Nada pendiente de confirmación."))
     return _("Contexto actual (lo agrega el sistema, no el usuario):") + "\n" + "\n".join(lines)
+
+
+def _dry_run(calls: list[dict]) -> None:
+    """Run `calls` in a session that is always rolled back (raises what the first failing one raises)."""
+    from ..core.db import session_factory
+
+    s = session_factory()()
+    try:
+        for call in calls:
+            tools.run(s, call["name"], call["args"], actor="llm")
+        s.flush()
+    finally:
+        s.rollback()
+        s.close()
+
+
+def _still_valid(earlier: list[dict]) -> tuple[list[dict], list[tuple[dict, str]]]:
+    """The pending calls that still apply in order, and the ones that don't any more (with why): a change that
+    can't happen now (the plan it moves already started) must not block the next one."""
+    try:
+        _dry_run(earlier)
+        return earlier, []
+    except Exception:  # noqa: BLE001 - find which ones, below
+        pass
+    kept: list[dict] = []
+    gone: list[tuple[dict, str]] = []
+    for call in earlier:
+        try:
+            _dry_run([*kept, call])
+            kept.append(call)
+        except ToolError as e:
+            gone.append((call, str(e)))
+        except Exception as e:  # noqa: BLE001
+            log.exception("dry run of pending %s failed", call["name"])
+            gone.append((call, type(e).__name__))
+    return kept, gone
 
 
 def _propose(name: str, args: dict, channel: str, thread_id: int, turn_id: str) -> tuple[str, bool]:
@@ -141,6 +177,13 @@ def _propose(name: str, args: dict, channel: str, thread_id: int, turn_id: str) 
     if same is not None:  # proposed again (the model forgot): it is already on the list, once
         return _("PENDIENTE de confirmación: {summary}. La app le pide sí/no al final de tu respuesta; no digas que ya está hecho.",
                  summary=same["summary"]), False
+    earlier, gone = _still_valid(earlier)
+    note = ""
+    if gone:
+        with session_scope() as db:
+            pending.drop(db, channel, [c for c, _e in gone])
+        note = " " + _("(Quité de lo pendiente lo que ya no se puede: {items}.)",
+                       items="; ".join(f"{c['summary']} — {e}" for c, e in gone))
     s = session_factory()()
     try:
         for call in earlier:  # the pending changes first: this one is checked and described on top of them
@@ -149,7 +192,7 @@ def _propose(name: str, args: dict, channel: str, thread_id: int, turn_id: str) 
         summary = tools.summarize(s, name, args or {})
         tools.run(s, name, args or {}, actor="llm")
     except ToolError as e:
-        return f"Error: {e}", True
+        return f"Error: {e}{note}", True
     except Exception as e:  # noqa: BLE001
         log.exception("dry run of %s failed", name)
         return _("Error interno en {name}: {error}", name=name, error=type(e).__name__), True
@@ -159,7 +202,7 @@ def _propose(name: str, args: dict, channel: str, thread_id: int, turn_id: str) 
     with session_scope() as db:
         pending.add(db, channel, thread_id, turn_id, name, args or {}, summary)
     return _("PENDIENTE de confirmación: {summary}. La app le pide sí/no al final de tu respuesta; no digas que ya está hecho.",
-             summary=summary), False
+             summary=summary) + note, False
 
 
 def _run_tool(name: str, args: dict) -> tuple[str, bool]:
@@ -221,7 +264,7 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
         thread = _thread_for(db, channel, thread_id)
         tid = thread.id
         _append(db, thread, "user", content, visible=visible)
-        _append(db, thread, "system", _ficha(db, channel, outcome))
+        _append(db, thread, "system", _ficha(db, channel, outcome, tid))
         messages = _history(db, thread)
 
     final_text = ""
@@ -243,7 +286,7 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
                     thread = _thread_for(db, channel, None)
                     tid = thread.id
                     _append(db, thread, "user", content, visible=visible)
-                    _append(db, thread, "system", _ficha(db, channel, outcome))
+                    _append(db, thread, "system", _ficha(db, channel, outcome, tid))
                     messages = _history(db, thread)
                 kw["messages"] = messages
                 try:
@@ -266,7 +309,7 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
         messages.append({"role": "assistant", "content": content})
         final_text = "".join(b.get("text", "") for b in content if b.get("type") == "text").strip()
         if resp.stop_reason == "max_tokens":
-            return _with_pending((final_text or _("Me extendí demasiado."))[:WA_MAX_CHARS], channel), False
+            return _with_pending((final_text or _("Me extendí demasiado."))[:WA_MAX_CHARS], channel, tid), False
         uses = [b for b in content if b.get("type") == "tool_use"]
         if resp.stop_reason != "tool_use" or not uses:
             break
@@ -285,19 +328,19 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
         messages.append({"role": "user", "content": results})
     if channel == "wa" and len(final_text) > WA_MAX_CHARS:
         final_text = final_text[:WA_MAX_CHARS].rsplit("\n", 1)[0] + "\n…"
-    return _with_pending(final_text, channel) or None, False
+    return _with_pending(final_text, channel, tid) or None, False
 
 
-def _with_pending(text: str, channel: str) -> str:
+def _with_pending(text: str, channel: str, thread_id: int | None) -> str:
     """The reply as sent: the model's words plus, while changes wait, the code's list of them (only here, never in
     the stored thread), which arms them for a yes."""
     from . import pending
 
     with session_scope() as db:
-        line = pending.pending_line(db, channel)
+        line = pending.pending_line(db, channel, thread_id)
         if not line:
             return text
-        pending.arm(db, channel)
+        pending.arm(db, channel, thread_id)
     return f"{text}\n\n{line}" if text else line
 
 

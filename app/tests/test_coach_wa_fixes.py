@@ -3,7 +3,7 @@ names, cardio as reps, logging what was done, text the set parser can't read, an
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import pytest
 from factories import make_exercise
@@ -17,9 +17,10 @@ from fitos.body import days
 from fitos.catalog.service import search_loose
 from fitos.coach import agent, pending, tools
 from fitos.coach import llm as llm_mod
+from fitos.core import prefs
 from fitos.core.db import session_scope
-from fitos.core.models import PlannedItem, WaMessage
-from fitos.core.timeutil import local_today
+from fitos.core.models import ChatThread, PlannedItem, WaMessage
+from fitos.core.timeutil import local_today, utcnow
 from fitos.training import assist
 from fitos.training import service as tr
 from fitos.wa import cards
@@ -235,3 +236,114 @@ async def test_another_message_keeps_the_proposal(world, fake_llm, fake_wa):  # 
     with session_scope() as db:
         assert days.between(db, d, d)[d].kind == "rest"
 
+
+
+# ── review fixes ────────────────────────────────────────────────────────────
+
+def _web_thread() -> int:
+    with session_scope() as db:
+        t = ChatThread(channel="web", day=local_today(), title="x")
+        db.add(t)
+        db.flush()
+        return t.id
+
+
+async def test_a_web_yes_in_another_conversation_applies_nothing(world, fake_llm):  # noqa: F811
+    from fitos.web.routes_main import _coach_answer
+
+    a, b = _web_thread(), _web_thread()
+    d = local_today() + timedelta(days=2)
+    _script(fake_llm, ("rest_day", {"date": d.isoformat()}))
+    await agent.coach_reply("descanso", channel="web", thread_id=a)
+    fake_llm.script = [llm_mod.fake_message([llm_mod.fake_text("Vas bien.")])]
+    reply = await agent.coach_reply("¿cómo voy en press?", channel="web", thread_id=b)
+    assert "⏳" not in reply and "descanso" not in _cards(fake_llm)[-1].lower()
+    assert _coach_answer(b, "sí") is False
+    with session_scope() as db:
+        assert d not in days.between(db, d, d)
+    assert _coach_answer(a, "sí") is True  # in its own conversation the list is shown: a yes applies it
+    with session_scope() as db:
+        assert days.between(db, d, d)[d].kind == "rest"
+
+
+async def test_listo_in_a_workout_moves_on_instead_of_confirming(world, fake_llm, fake_wa):  # noqa: F811
+    with session_scope() as db:
+        _live(db)
+    d = local_today() + timedelta(days=2)
+    _script(fake_llm, ("rest_day", {"date": d.isoformat()}))
+    await agent.coach_reply("descanso", channel="wa")
+    assert await sf.handle_text(0, "listo") != "coach_confirm"
+    with session_scope() as db:
+        assert d not in days.between(db, d, d) and pending.get(db, "wa") is not None
+
+
+async def test_a_change_that_no_longer_applies_doesnt_block_a_new_one(world, fake_llm, fake_wa):  # noqa: F811
+    today, tomorrow = local_today(), local_today() + timedelta(days=1)
+    with session_scope() as db:
+        tr.put_custom_plan(db, today, "Espalda", [{"exercise": "db_row", "sets": 3, "reps": [8, 12], "weight_kg": 30}])
+    _script(fake_llm, ("move_plan", {"from": today.isoformat(), "to": tomorrow.isoformat()}))
+    await agent.coach_reply("pasa el plan a mañana", channel="wa")
+    with session_scope() as db:
+        tr.start_session(db, tr.plan_for(db, today))  # started anyway: the move can't happen now
+    d = local_today() + timedelta(days=3)
+    _script(fake_llm, ("rest_day", {"date": d.isoformat()}))
+    await agent.coach_reply("descanso el " + d.isoformat(), channel="wa")
+    result = fake_llm.calls[-1]["messages"][-1]["content"][0]
+    assert not result.get("is_error") and "PENDIENTE" in result["content"]
+    with session_scope() as db:
+        assert [c["name"] for c in pending.get(db, "wa")["calls"]] == ["rest_day"]
+
+
+async def test_a_no_with_a_correction_drops_the_wrong_change(world, fake_llm, fake_wa):  # noqa: F811
+    d1, d2 = local_today() + timedelta(days=2), local_today() + timedelta(days=3)
+    _script(fake_llm, ("rest_day", {"date": d1.isoformat()}))
+    await agent.coach_reply("descanso", channel="wa")
+    _script(fake_llm, ("rest_day", {"date": d2.isoformat()}))
+    await sf.handle_text(0, "no, mejor el otro día")
+    assert "descartó" in _cards(fake_llm)[-1]  # the coach hears its first idea was dropped
+    assert await sf.handle_text(0, "sí") == "coach_confirm"
+    with session_scope() as db:
+        assert d1 not in days.between(db, d1, d2) and d2 in days.between(db, d1, d2)
+
+
+async def test_the_outcome_survives_the_rpe_prompt(world, fake_llm, fake_wa):  # noqa: F811
+    with session_scope() as db:
+        _live(db)
+    d = local_today() + timedelta(days=2)
+    _script(fake_llm, ("rest_day", {"date": d.isoformat()}))
+    await agent.coach_reply("descanso", channel="wa")
+    assert await sf.handle_text(0, "sí") == "coach_confirm"
+    await sf.handle_text(0, "fin")
+    await sf.handle_text(0, "8")
+    fake_llm.script = [llm_mod.fake_message([llm_mod.fake_text("Bien.")])]
+    await agent.coach_reply("¿qué tal?", channel="wa")
+    assert "aplicó" in _cards(fake_llm)[-1] and "del usuario" in _cards(fake_llm)[-1]
+
+
+async def test_a_proposal_from_before_the_upgrade_still_takes_a_yes(world, fake_llm, fake_wa):  # noqa: F811
+    d = local_today() + timedelta(days=2)
+    with session_scope() as db:  # the shape the previous version stored: no "armed"
+        prefs.set_(db, pending.PREF, {"turn_id": "t", "channel": "wa", "thread_id": None,
+                                      "created_at": utcnow().isoformat(),
+                                      "calls": [{"name": "rest_day", "args": {"date": d.isoformat()}, "summary": "x"}]})
+    assert await sf.handle_text(0, "sí") == "coach_confirm"
+
+
+async def test_listing_the_changes_again_refreshes_their_time(world, fake_llm, fake_wa):  # noqa: F811
+    d = local_today() + timedelta(days=2)
+    with session_scope() as db:
+        pending.add(db, "wa", None, "t", "rest_day", {"date": d.isoformat()}, "x")
+        p = prefs.get(db, pending.PREF)
+        prefs.set_(db, pending.PREF, {**p, "created_at": (utcnow() - timedelta(minutes=25)).isoformat()})
+    fake_llm.script = [llm_mod.fake_message([llm_mod.fake_text("Sigue pendiente.")])]
+    await agent.coach_reply("¿qué falta?", channel="wa")  # lists it again
+    with session_scope() as db:
+        shown = datetime.fromisoformat(prefs.get(db, pending.PREF)["created_at"])
+    assert utcnow() - shown < timedelta(minutes=1)  # the 30 minutes count from the last time it was shown
+
+
+def test_the_prompt_lets_the_coach_confirm_what_it_logged():
+    from fitos.coach.prompts import SYSTEM_PROMPTS
+
+    assert "log_set" in SYSTEM_PROMPTS["es"] and "registrados al instante" in SYSTEM_PROMPTS["es"]
+    assert "logged at once" in SYSTEM_PROMPTS["en"]

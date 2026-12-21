@@ -608,7 +608,11 @@ Phase 1 (coach v0) includes the read tools plus `propose_session`, `swap_exercis
     into the message sent, not into the stored thread. The coach's card says once what the last answer did
     (applied, dropped, expired, failed), so it never believes stale history. Yes/no is read tolerantly
     (stretched letters, "de una", "listo", filler like "hp" or "parce"); a reply with content ("sí, el primero")
-    goes to the coach.
+    goes to the coach, and a "no" with a correction ("no, el de máquina") drops the list before the coach reads
+    it. In a workout "listo" closes the exercise instead, and the RPE prompt owns yes/no. A waiting change that
+    can no longer happen (the plan it moves already started) is taken off the list when the next one is
+    proposed. Each list is shown again from scratch: its 30 minutes count from the last time it was shown. In
+    the web chat a proposal belongs to its conversation; another one's is neither shown nor answered.
   - Logging what was done (`log_set`, `log_cardio`) needs no yes: an exercise that wasn't planned joins the
     plan (cardio as one timed item), and after today's workout closed the sets join it. In a workout, text the
     set parser can't read goes to the coach when it is on.

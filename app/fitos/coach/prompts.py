@@ -25,9 +25,10 @@ exercise_id). Cardio en minutos. Busca el ejercicio con search_exercises (acepta
 no te dijo reps o peso, pregunta: no copies la serie anterior.
 - Hay tres tipos de tools: de lectura (get_*), de registro (log_*) y de cambio (put_day_plan, move_plan, rest_day, \
 add_exercise, remove_exercise, move_exercise, finish_exercise, swap_exercise). Un cambio pedido por chat no se \
-aplica: la tool responde "PENDIENTE de confirmación" con un resumen. Nunca digas que un cambio está hecho, ni \
-«queda registrado»: la app lo aplica cuando el usuario dice sí, y la ficha de contexto te dice qué se aplicó. No \
-listes los cambios pendientes ni preguntes sí/no: la app agrega esa línea al final de tu respuesta.
+aplica: la tool responde "PENDIENTE de confirmación" con un resumen. Nunca digas que un cambio está hecho: la app \
+lo aplica cuando el usuario dice sí, y la ficha de contexto te dice qué se aplicó. No listes los cambios pendientes \
+ni preguntes sí/no: la app agrega esa línea al final de tu respuesta. Los sets y el cardio de log_set y log_cardio \
+sí quedan registrados al instante: dilo.
 - Los cambios pendientes se suman entre mensajes durante 30 minutos y un solo sí los aplica todos.
 - Para escribir un plan (put_day_plan) lee antes get_context: próximo día del programa, recuperación por músculo, \
 series duras de los últimos 7 días contra la meta 10–20, lesiones y ejercicios que no le gustan, y su historial. \
@@ -74,9 +75,10 @@ join it (with exercise_id). Cardio in minutes. Find the exercise with search_exe
 work). If they didn't give reps or weight, ask: don't copy the previous set.
 - Tools come in three kinds: read (get_*), log (log_*) and change (put_day_plan, move_plan, rest_day, \
 add_exercise, remove_exercise, move_exercise, finish_exercise, swap_exercise). A change asked in a chat is not \
-applied: the tool answers "PENDING confirmation" with a summary. Never say a change is done, or "logged": the app \
-applies it when the user says yes, and the context card tells you what was applied. Don't list pending changes or \
-ask yes/no: the app adds that line at the end of your reply.
+applied: the tool answers "PENDING confirmation" with a summary. Never say a change is done: the app applies it \
+when the user says yes, and the context card tells you what was applied. Don't list pending changes or ask yes/no: \
+the app adds that line at the end of your reply. Sets and cardio from log_set and log_cardio are logged at once: \
+say so.
 - Pending changes add up across messages for 30 minutes and one yes applies them all.
 - To write a plan (put_day_plan) read get_context first: the program's next day, recovery per muscle, hard sets in \
 the last 7 days against the 10–20 target, injuries and disliked exercises, and their history. Rules: double \

@@ -102,29 +102,43 @@ def get(db: Session, channel: str) -> dict | None:
     return p
 
 
+def mine(db: Session, channel: str, thread_id: int | None = None) -> dict | None:
+    """The fresh proposal of `channel`; in the web, only if it belongs to this conversation (or none is given):
+    another conversation's isn't shown there, so nothing typed there may answer it."""
+    p = get(db, channel)
+    if p is None or (channel == "web" and thread_id is not None and p.get("thread_id") not in (None, thread_id)):
+        return None
+    return p
+
+
 def calls(db: Session, channel: str, thread_id: int | None = None) -> list[dict]:
     """Every call pending in `channel` (a new one is dry-run on top of them); in the web, only this
     conversation's (another one's is replaced by `add`)."""
+    p = mine(db, channel, thread_id)
+    return list(p["calls"]) if p else []
+
+
+def drop(db: Session, channel: str, gone: list[dict]) -> None:
+    """Take calls that can no longer apply off the list (the rest keep waiting)."""
     p = get(db, channel)
-    if p is None or (channel == "web" and p.get("thread_id") not in (None, thread_id)):
-        return []
-    return list(p["calls"])
+    if p is not None:
+        prefs.set_(db, PREF, {**p, "calls": [c for c in p["calls"] if c not in gone]})
 
 
-def pending_line(db: Session, channel: str) -> str:
+def pending_line(db: Session, channel: str, thread_id: int | None = None) -> str:
     """The line that ends a coach reply while changes wait: written by the code, so the list the person says yes
     to is always the true one ("" when nothing waits)."""
-    p = get(db, channel)
+    p = mine(db, channel, thread_id)
     if p is None:
         return ""
     return _("⏳ Pendiente: {items}. ¿Lo hago? (sí/no)", items="; ".join(c["summary"] for c in p["calls"]))
 
 
-def arm(db: Session, channel: str) -> None:
-    """The pending list was just shown to the person: a yes/no now answers it."""
-    p = get(db, channel)
-    if p is not None and not p.get("armed"):
-        prefs.set_(db, PREF, {**p, "armed": True})
+def arm(db: Session, channel: str, thread_id: int | None = None) -> None:
+    """The pending list was just shown to the person: a yes/no now answers it, and its 30 minutes start again."""
+    p = mine(db, channel, thread_id)
+    if p is not None:
+        prefs.set_(db, PREF, {**p, "armed": True, "created_at": utcnow().isoformat()})
 
 
 def disarm(channel: str) -> None:
@@ -155,12 +169,13 @@ def take_outcome(db: Session, channel: str) -> str | None:
     items = "; ".join(last.get("items") or []) or "—"
     said = last.get("said")
     if said == "yes":
-        return _("Tu última respuesta (sí) aplicó: {items}.", items=items)
+        return _("La última respuesta del usuario (sí) aplicó: {items}.", items=items)
     if said == "no":
-        return _("Tu última respuesta (no) descartó: {items}.", items=items)
+        return _("La última respuesta del usuario (no) descartó: {items}.", items=items)
     if said == "expired":
         return _("La propuesta expiró sin aplicarse: {items}.", items=items)
-    return _("El «sí» falló ({error}); no se aplicó nada de: {items}.", error=last.get("error") or "?", items=items)
+    return _("El «sí» del usuario falló ({error}); no se aplicó nada de: {items}.", error=last.get("error") or "?",
+             items=items)
 
 
 def expired_recently(db: Session, channel: str) -> bool:
@@ -186,15 +201,6 @@ def cancel(db: Session, channel: str) -> bool:
     return True
 
 
-def moved_on(channel: str) -> None:
-    """The finishing prompt (session RPE) owns yes/no: the proposal is dropped, so its "no" can't cancel it and a
-    later "sí" said for something else can't apply it."""
-    from ..core.db import session_scope
-
-    with session_scope() as db:
-        cancel(db, channel)
-
-
 def confirm(db: Session, channel: str) -> list[str]:
     """Run every call of the proposal in `db`'s transaction (the caller commits, or rolls back on ToolError)."""
     from . import tools
@@ -208,17 +214,36 @@ def confirm(db: Session, channel: str) -> list[str]:
     return [call["summary"] for call in p["calls"]]  # what the person said yes to
 
 
-def answer(channel: str, text: str, decision: str | None = None) -> tuple[str, str | None] | None:
+def rejects(text: str) -> bool:
+    """A "no" followed by what to do instead ("no, el de máquina", "mejor no, otro día")."""
+    from ..wa.router import norm
+
+    words = [_squash(w) for w in re.sub(r"[^a-z0-9 ]", " ", norm(text or "")).split()]
+    if words[:1] == ["mejor"]:
+        words = words[1:]
+    return len(words) > 1 and words[0] in NO
+
+
+def answer(channel: str, text: str, decision: str | None = None,
+           thread_id: int | None = None) -> tuple[str, str | None] | None:
     """If `text` answers a proposal in `channel`: apply or drop it and return (outcome, reply text or None).
     Outcomes: coach_confirm, coach_confirm_failed, coach_cancel, coach_expired, coach_ack (an "ok" right after an
-    answer: no reply). Anything that isn't a yes/no, or with nothing to answer: None."""
+    answer: no reply). Anything that isn't a yes/no, or with nothing to answer: None. A "no" with a correction
+    drops the listed changes and still returns None, so the coach reads the correction."""
     from ..core.db import session_scope
 
     said = decision or classify(text)  # a button passes its decision; typed text is classified
     if said is None:
+        if rejects(text):
+            with session_scope() as db:
+                p = mine(db, channel, thread_id)
+                if p is not None and p.get("armed", True):
+                    _remember(db, channel, "no", p)
         return None
     with session_scope() as db:
-        p = get(db, channel)
+        p = mine(db, channel, thread_id)
+        if p is None and channel == "web" and get(db, channel) is not None:
+            return None  # another conversation's proposal: not shown here
         if p is None:
             if expired_recently(db, channel):
                 _remember(db, channel, "expired", prefs.get(db, PREF))
@@ -226,7 +251,7 @@ def answer(channel: str, text: str, decision: str | None = None) -> tuple[str, s
             if just_answered(db, channel):
                 return "coach_ack", None
             return None
-        if decision is None and not p.get("armed"):
+        if decision is None and not p.get("armed", True):  # (a proposal stored before arming existed counts)
             return None  # typed after another reply: it answers that reply, not this list
         if said == "no":
             _remember(db, channel, "no", p)

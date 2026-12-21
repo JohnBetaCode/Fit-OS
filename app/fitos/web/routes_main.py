@@ -768,7 +768,7 @@ def _coach_answer(thread_id: int | None, said: str, decision: str | None = None)
     from ..coach import agent, pending
     from ..core.db import session_scope
 
-    answered = pending.answer("web", said, decision)
+    answered = pending.answer("web", said, decision, thread_id)
     if not answered:
         return False  # anything else goes to the coach; the changes keep waiting (the page lists them)
     if thread_id and answered[1]:
