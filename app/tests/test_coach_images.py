@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -89,6 +90,26 @@ def test_llm_copy_is_a_small_jpeg_made_once(db):
 def test_llm_copy_is_none_without_ffmpeg(db, monkeypatch):
     monkeypatch.setattr(photos.shutil, "which", lambda _n: None)
     assert photos.llm_jpeg(photos.save(db, JPEG, "image/jpeg", kind="inbox")) is None
+
+
+def test_a_failed_llm_copy_stays_failed(db, monkeypatch):
+    """Resending a conversation must carry the same thing every time: a picture ffmpeg couldn't read stays a
+    text placeholder instead of turning into an image on a later resend."""
+    monkeypatch.setattr(photos.shutil, "which", lambda _n: "/usr/bin/ffmpeg")
+    ph = photos.save(db, JPEG, "image/jpeg", kind="inbox")
+    runs = []
+
+    def ffmpeg(cmd, **_kw):
+        runs.append(cmd)
+        if len(runs) > 1:  # it would work now
+            Path(cmd[-1]).write_bytes(JPEG)
+            return subprocess.CompletedProcess(cmd, 0)
+        return subprocess.CompletedProcess(cmd, 1)
+
+    monkeypatch.setattr(photos.subprocess, "run", ffmpeg)
+    assert photos.llm_jpeg(ph) is None and photos.llm_jpeg(ph) is None and len(runs) == 1
+    photos.delete(db, ph)
+    assert not [f for f in photos.photos_dir().rglob("*") if f.is_file()]
 
 
 # ── Task 2: coach tools ─────────────────────────────────────────────────────────────────────────────────────
@@ -204,6 +225,19 @@ async def test_the_coach_sees_the_picture(fake_llm, db_photo):
         row = db.scalars(select(ChatMessage).where(ChatMessage.role == "user").order_by(ChatMessage.id)).first()
         assert row.visible_text == "📷"
         assert row.content[0] == {"type": "image", "source": {"type": "fitos_photo", "photo_id": db_photo.id}}
+
+
+async def test_a_day_thread_carries_a_limited_number_of_pictures(fake_llm, db_photo, monkeypatch):
+    """Every turn resends the day's pictures: past the cap a picture is kept as text, so the request never grows
+    past the API's size limit and the history already sent never changes."""
+    monkeypatch.setattr(agent, "MAX_PICTURES", 2)
+    for _ in range(3):
+        await agent.coach_turn("", photo_ids=[db_photo.id])
+    assert len(_images(fake_llm.calls[-1])) == 2
+    with session_scope() as db:
+        last = db.scalars(select(ChatMessage).where(ChatMessage.role == "user").order_by(ChatMessage.id.desc())).first()
+        assert not any(agent._is_photo_ref(b) for b in last.content)
+        assert f"#{db_photo.id}" in last.content[0]["text"]
 
 
 async def test_a_caption_rides_with_the_picture(fake_llm, db_photo):
@@ -564,11 +598,12 @@ def test_empty_strings_and_zero_mean_none(db):
 # (live 400 "compiled grammar is too large", 2026-12-19): 4183 chars of strict schemas were refused, 3609
 # passed, the 3202 before the photo tools ran for weeks. The photo tools are checked by their handlers instead.
 STRICT_SCHEMA_BUDGET = 3300
+HEADROOM = 200  # room for the next parameter; property hints live in the tool description, outside the grammar
 
 
 def test_strict_tool_schemas_stay_under_the_grammar_budget():
     size = sum(len(json.dumps(t["input_schema"])) for t in tools.TOOLS if t.get("strict"))
-    assert size <= STRICT_SCHEMA_BUDGET, size
+    assert size <= STRICT_SCHEMA_BUDGET - HEADROOM, size
 
 
 @pytest.mark.parametrize("args", [{"photo_id": "abc", "kind": "meal"}, {"photo_id": [1], "kind": "meal"},

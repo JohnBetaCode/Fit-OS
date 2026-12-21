@@ -267,8 +267,8 @@ def search_loose(db: Session, q: str, muscle: str | None = None, profile_tags: I
     if not (q or "").strip():
         return search(db, q=None, muscle=muscle, profile_tags=profile_tags, limit=limit)
     tokens = [t for t in _fold(q).split() if t not in _STOP]
-    if not tokens:
-        return []
+    if not tokens:  # only filler words: browse the muscle if one was asked for, else nothing
+        return search(db, q=None, muscle=muscle, profile_tags=profile_tags, limit=limit) if muscle else []
     rows = search(db, q=q, muscle=muscle, profile_tags=profile_tags, limit=limit)
     if rows:
         return rows

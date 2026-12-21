@@ -453,7 +453,7 @@ def _renumber(db: Session, session_id: int, exercise_id: str) -> None:
 
 def _set_snapshot(s: WorkoutSet) -> dict:
     return {"exercise_id": s.exercise_id, "set_idx": s.set_idx, "reps": s.reps, "weight_kg": s.weight_kg,
-            "rir": s.rir, "duration_s": s.duration_s, "is_warmup": s.is_warmup}
+            "rir": s.rir, "duration_s": s.duration_s, "is_warmup": s.is_warmup, "extra": s.extra}
 
 
 def update_set(db: Session, st: WorkoutSet, reps: int, weight_kg: float | None, rir: float | None,
@@ -477,7 +477,8 @@ def delete_set(db: Session, st: WorkoutSet, actor: str = "user") -> None:
 
 
 def add_set(db: Session, ws: WorkoutSession, exercise_id: str, reps: int | None, weight_kg: float | None,
-            rir: float | None, actor: str = "user", duration_s: int | None = None) -> WorkoutSet:
+            rir: float | None, actor: str = "user", duration_s: int | None = None,
+            extra: dict | None = None) -> WorkoutSet:
     """Append a set the user forgot to log (or logged wrong) to a workout, after the last one of that exercise.
     An exercise that isn't in the workout's plan joins it (done), so the set shows in the live view and totals."""
     _check_set(reps, weight_kg, rir, duration_s)
@@ -495,7 +496,7 @@ def add_set(db: Session, ws: WorkoutSession, exercise_id: str, reps: int | None,
     n = sum(1 for s in ws.sets if s.exercise_id == exercise_id and not s.is_warmup)
     st = WorkoutSet(session_id=ws.id, planned_item_id=item.id if item else None, exercise_id=exercise_id,
                     set_idx=n + 1, reps=reps, weight_kg=weight_kg, rir=rir, duration_s=duration_s, raw_text=None,
-                    target_rep_min=item.rep_min if item else None, target_rep_max=item.rep_max if item else None,
+                    extra=extra, target_rep_min=item.rep_min if item else None, target_rep_max=item.rep_max if item else None,
                     target_weight_kg=item.target_weight_kg if item else None,
                     target_rir=item.target_rir if item else None)
     db.add(st)

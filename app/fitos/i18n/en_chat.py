@@ -313,6 +313,8 @@ EN: dict[str, str] = {
     "Agregar {name} al plan de hoy con {kg} kg": "Add {name} to today's plan at {kg} kg",
     "Agregar {name} al plan de hoy, {m} min": "Add {name} to today's plan, {m} min",
     "(imagen #{id} borrada)": "(picture #{id} deleted)",
+    "[foto #{id}] (no la puedo ver: esta conversación ya tiene {n} imágenes) {caption}":
+        "[photo #{id}] (I can't see it: this conversation already has {n} pictures) {caption}",
     "(no pude abrir la imagen #{id})": "(couldn't open picture #{id})",
     "[foto #{id}] {caption}": "[photo #{id}] {caption}",
     "[foto #{id}] (sin texto)": "[photo #{id}] (no text)",

@@ -100,17 +100,23 @@ def _llm_path(f: Path) -> Path:
     return f.with_name(f"{f.stem}.llm.jpg")
 
 
+def _failed_path(f: Path) -> Path:
+    return f.with_name(f"{f.stem}.llm.failed")
+
+
 def llm_jpeg(ph: ProgressPhoto, timeout_s: float = 30.0) -> bytes | None:
     """The picture as Claude gets it: a JPEG with the long edge at most LLM_MAX_EDGE, made once and kept next to
     the original (mode 600) so every resend of a conversation carries the same bytes. None when the original is
-    gone, ffmpeg is missing or can't read it."""
+    gone, ffmpeg is missing or can't read it; a failed conversion is remembered (a marker file) and never retried,
+    so a resend never turns the placeholder into a picture."""
     f = file_of(ph)
     if f is None:
         return None
     out = _llm_path(f)
     if out.is_file():
         return out.read_bytes()
-    if shutil.which("ffmpeg") is None:
+    failed = _failed_path(f)
+    if failed.exists() or shutil.which("ffmpeg") is None:
         return None
     tmp = out.with_suffix(".part.jpg")
     scale = f"scale='min({LLM_MAX_EDGE},iw)':'min({LLM_MAX_EDGE},ih)':force_original_aspect_ratio=decrease"
@@ -120,11 +126,13 @@ def llm_jpeg(ph: ProgressPhoto, timeout_s: float = 30.0) -> bytes | None:
                              check=False)
         if res.returncode != 0 or not tmp.is_file():
             log.warning("could not make the JPEG copy of photo %s", ph.id)
+            failed.touch()
             return None
         tmp.chmod(0o600)
         tmp.replace(out)
     except (OSError, subprocess.TimeoutExpired):
         log.warning("could not make the JPEG copy of photo %s", ph.id, exc_info=True)
+        failed.touch()
         return None
     finally:
         tmp.unlink(missing_ok=True)
@@ -135,6 +143,7 @@ def delete(db: Session, ph: ProgressPhoto) -> None:
     f = file_of(ph)
     if f:
         _llm_path(f).unlink(missing_ok=True)
+        _failed_path(f).unlink(missing_ok=True)
         f.unlink()
     db.add(AuditLog(actor="user", tool="delete_photo", entity="progress_photo", entity_id=str(ph.id),
                     before={"taken_on": ph.taken_on.isoformat(), "path": ph.path}))

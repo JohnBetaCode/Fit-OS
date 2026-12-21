@@ -78,7 +78,7 @@ TOOLS: list[dict] = [
     {"name": "log_body_weight", "description": "Registra el peso corporal de hoy en kg.",
      "input_schema": _obj({"weight_kg": {"type": "number"}})},
 ]
-DATE = {"type": "string", "description": "YYYY-MM-DD"}
+DATE = {"type": "string"}  # YYYY-MM-DD (said in each tool's description: hints in a strict schema cost grammar)
 PLAN_ITEM = _obj({"exercise": {"type": "string"}, "sets": {"type": "integer"},
                   "reps": {"type": ["array", "null"], "items": {"type": "integer"}}, "rir": NUL_INT,
                   "weight_kg": NUL_NUM, "minutes": {"type": ["array", "null"], "items": {"type": "number"}},
@@ -90,23 +90,22 @@ TOOLS += [
      "de hoy: en `exercise_id` (la máquina; si no estaba en el plan, se agrega sola; si el entreno ya terminó, se "
      "suma a él) o en el actual. No pide confirmación.",
      "input_schema": _obj({"minutes": {"type": "number"}, "exercise_id": NUL_STR, "details": CARDIO})},
-    {"name": "put_day_plan", "description": "Escribe el plan de un día (hoy o futuro) con exactamente estos "
+    {"name": "put_day_plan", "description": "Escribe el plan de un día (date YYYY-MM-DD, hoy o futuro) con exactamente estos "
      "ejercicios; reemplaza un plan no empezado de ese día. Cada ítem: ejercicio (id del catálogo), series, reps "
      "[min, max] o null, RIR, kg (null = el sistema propone por progresión), minutes [min, max] para cardio, y una "
      "nota con la evidencia (última vez, por qué sube). No mueve la rotación del programa.",
      "input_schema": _obj({"date": DATE, "focus": {"type": "string"}, "items": {"type": "array", "items": PLAN_ITEM},
                            "rationale": NUL_STR})},
-    {"name": "move_plan", "description": "Mueve el plan no empezado de un día a otro (hoy o futuro) con todo: "
+    {"name": "move_plan", "description": "Mueve el plan no empezado de un día a otro (from/to YYYY-MM-DD, hoy o futuro) con todo: "
      "ejercicios, notas, cargas y día del programa. El día de origen queda de descanso; si el destino tenía un plan "
      "no empezado, se reemplaza.", "input_schema": _obj({"from": DATE, "to": DATE})},
-    {"name": "rest_day", "description": "Marca un día como descanso: si tiene plan sin empezar se salta; si aún no "
+    {"name": "rest_day", "description": "Marca un día (YYYY-MM-DD) como descanso: si tiene plan sin empezar se salta; si aún no "
      "tiene, se marca para que el mensaje de la mañana no mande plan.", "input_schema": _obj({"date": DATE})},
     {"name": "add_exercise", "description": "Agrega un ejercicio del catálogo al plan de hoy (antes o durante el "
-     "entreno), con un peso objetivo opcional en kg (`weight_kg`, p. ej. «agrégame esta máquina con 40 kg»). Usa "
-     "search_exercises antes para el id.",
-     "input_schema": _obj({"exercise_id": {"type": "string"},
-                           "weight_kg": {"type": "number", "description": "kg objetivo; 0 = sin peso"},
-                           "minutes": {"type": "number", "description": "cardio: minutos; 0 = 20–25"}})},
+     "entreno), con un peso objetivo opcional en kg (`weight_kg`, 0 = sin peso; p. ej. «agrégame esta máquina con "
+     "40 kg») y, si es cardio, `minutes` (0 = 20–25). Usa search_exercises antes para el id.",
+     "input_schema": _obj({"exercise_id": {"type": "string"}, "weight_kg": {"type": "number"},
+                           "minutes": {"type": "number"}})},
     {"name": "remove_exercise", "description": "Quita un ejercicio del plan de hoy (durante el entreno queda como "
      "saltado; no si ya tiene series).", "input_schema": _obj({"planned_item_id": {"type": "integer"}})},
     {"name": "move_exercise", "description": "Sube o baja un ejercicio en el orden del plan de hoy.",
@@ -494,9 +493,9 @@ def log_cardio(db: Session, a: dict) -> dict:
     if ws.state not in tr.ACTIVE_STATES:  # today's workout already closed: append to it
         if not a.get("exercise_id"):
             raise ToolError(_("el entreno de hoy ya terminó: di qué ejercicio"))
+        extra = {k: v for k, v in details.items() if k in assist.CARDIO_FIELDS and v is not None} or None
         st = _service(lambda: tr.add_set(db, ws, str(a["exercise_id"]), None, None, None, actor=ACTOR.get(),
-                                         duration_s=int(minutes * 60)))
-        st.extra = {k: v for k, v in details.items() if k in assist.CARDIO_FIELDS and v is not None} or None
+                                         duration_s=int(minutes * 60), extra=extra))
         return {"ok": True, "exercise": st.exercise.display_name, "minutes": minutes, "workout": "closed"}
     item = _live_item_for(db, ws, a["exercise_id"]) if a.get("exercise_id") else tr.current_item(db, ws)
     if item is None:
@@ -548,7 +547,7 @@ def add_exercise(db: Session, a: dict) -> dict:
         raise ToolError(_("peso fuera de rango: {kg}", kg=kg))
     minutes = a.get("minutes") or None  # 0 or null: the default 20–25
     if minutes is not None:
-        if isinstance(minutes, bool) or not isinstance(minutes, int | float) or not 0 < minutes <= 300:
+        if isinstance(minutes, bool) or not isinstance(minutes, int | float) or not 1 <= minutes <= 300:
             raise ToolError(_("minutos fuera de rango: {n}", n=minutes))
         ex = db.get(Exercise, str(a.get("exercise_id")))
         if ex is not None and not wk.is_cardio(ex):

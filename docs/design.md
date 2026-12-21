@@ -591,7 +591,9 @@ Phase 1 (coach v0) includes the read tools plus `propose_session`, `swap_exercis
 - **Pictures**: a WhatsApp picture is saved first (unfiled, `inbox`) and the thread stores a reference to it
   (`{"type": "image", "source": {"type": "fitos_photo", "photo_id": N}}`), expanded on every send into the same
   base64 JPEG (a cached copy, longest edge 1568 px), so the resent history stays identical. A deleted picture
-  becomes a fixed text. If the call fails or is refused, the caption rule files the picture; one with no
+  becomes a fixed text, and so does one ffmpeg couldn't convert (remembered, never retried). A conversation
+  carries at most 20 pictures (every turn resends them, and requests cap at 32 MB); past that a picture is
+  stored as a line naming it. If the call fails or is refused, the caption rule files the picture; one with no
   caption is dropped and the person asked to send it again with a word (a guess would put meals among the
   progress photos).
 - **Dynamic context**: never in `system`. After the user's first message in the thread, a `role: "system"` message is appended with the "card" (date, profile summary, program, today's plan); when the session state changes another short one is appended, always right after that turn's user message (the API requires it to follow a `user` and be last or precede an `assistant`). They are never deleted.
@@ -603,13 +605,15 @@ Phase 1 (coach v0) includes the read tools plus `propose_session`, `swap_exercis
     (`coach/pending.py`): each is dry-run on top of the ones already waiting, they add up across messages for
     30 minutes (each new one refreshes it), and one "sí" applies them all in one transaction (one "no" drops
     them all). Every coach reply that leaves changes waiting ends with a line the code writes ("⏳ Pendiente:
-    …. ¿Lo hago? (sí/no)"), never the model, and only that reply arms them: after another reply (a command, a
-    filed picture) a typed yes answers that reply, and the next coach reply lists them again. The line goes
-    into the message sent, not into the stored thread. The coach's card says once what the last answer did
-    (applied, dropped, expired, failed), so it never believes stale history. Yes/no is read tolerantly
-    (stretched letters, "de una", "listo", filler like "hp" or "parce"); a reply with content ("sí, el primero")
-    goes to the coach, and a "no" with a correction ("no, el de máquina") drops the list before the coach reads
-    it. In a workout "listo" closes the exercise instead, and the RPE prompt owns yes/no. A waiting change that
+    …. ¿Lo hago? (sí/no)"), never the model, and only that reply arms them: after any other WhatsApp message
+    (a command's answer, a filed picture, a card, the scheduler's; checked where messages are queued) a typed
+    yes answers that message, and the next coach reply lists them again. The line goes into the message sent,
+    not into the stored thread. The coach's card says once what the last answer did (applied, dropped, expired,
+    failed), so it never believes stale history. Yes/no is read tolerantly (stretched letters, "de una",
+    "listo", filler like "hp" or "parce"); a reply with content ("sí, el primero") or a mixed one ("si una",
+    "si no", "no todos") goes to the coach, and a "no" with a correction ("no, el de máquina") drops the list
+    before the coach reads it. The same change proposed again in a later message is listed once; twice in one
+    message is meant ("move it up two places"). In a workout "listo" closes the exercise instead, and the RPE prompt owns yes/no. A waiting change that
     can no longer happen (the plan it moves already started) is taken off the list when the next one is
     proposed. Each list is shown again from scratch: its 30 minutes count from the last time it was shown. In
     the web chat a proposal belongs to its conversation; another one's is neither shown nor answered.

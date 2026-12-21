@@ -39,35 +39,46 @@ NO = {_squash(w) for w in ("no", "nop", "nope", "cancela", "cancelar", "cancel")
 TAIL = {_squash(w) for w in (
     "porfa", "por", "favor", "gracias", "dale", "hazlo", "perfecto", "claro", "mejor", "ya", "ok", "vale", "si",
     "no", "please", "thanks", "do", "it", "go", "ahead", "nop", "va", "hp", "parce", "bro", "man", "pues", "todo",
-    "todos", "eso", "una", "de", "listo")}
+    "todos", "eso", "listo")}
+PARTIAL = {"todo", "todos"}  # "no todos" = only some of them: the coach asks which
 YES_EMOJI, NO_EMOJI = ("👍", "✅", "👌", "🙌", "💪"), ("👎", "❌", "🚫")
 
 
 def classify(text: str) -> str | None:
     """"yes", "no" or None for a short reply: "Sí.", "si porfa", "Siiii hp", "de una", "👍", "no, gracias";
-    never "no tengo barra" or "sí, el primero" (a reply with content goes to the coach)."""
-    from ..wa.router import norm
-
+    never "no tengo barra", "sí, el primero", "si una", "no todos" or "si no" (those go to the coach)."""
     raw = (text or "").strip()
     if raw and all(ch in "".join(YES_EMOJI) + " \ufe0f" for ch in raw):
         return "yes"
     if raw and all(ch in "".join(NO_EMOJI) + " \ufe0f" for ch in raw):
         return "no"
-    words = [_squash(w) for w in re.sub(r"[^a-z0-9 ]", " ", norm(raw)).split()]
+    words = _words(raw)
     if not words or len(words) > 4:
         return None
-    if words[:2] == ["de", "una"]:
-        words = ["si", *words[2:]]
     if words[0] == "mejor" and words[1:2] == ["no"]:
         words = words[1:]
     head, tail = words[0], words[1:]
     if not all(w in TAIL for w in tail):
         return None
-    if head in YES:
+    if head in YES and not any(w in NO for w in tail):
         return "yes"
-    if head in NO:
+    if head in NO and not any(w in YES or w in PARTIAL for w in tail):
         return "no"
     return None
+
+
+def _words(text: str) -> list[str]:
+    """Normalized words, stretched letters squashed, "de una" read as "si"."""
+    from ..wa.router import norm
+
+    words = [_squash(w) for w in re.sub(r"[^a-z0-9 ]", " ", norm(text)).split()]
+    out: list[str] = []
+    for w in words:
+        if w == "una" and out[-1:] == ["de"]:
+            out[-1] = "si"
+        else:
+            out.append(w)
+    return out
 
 
 def _age(p: dict) -> timedelta:
@@ -80,15 +91,17 @@ def _age(p: dict) -> timedelta:
 def add(db: Session, channel: str, thread_id: int | None, turn_id: str, name: str, args: dict,
         summary: str) -> None:
     """Add one proposed call to the fresh proposal of `channel` (whatever the turn), refreshing its TTL; a stale
-    one, another channel's or another web conversation's is replaced. The same call twice is kept once. A new
-    call isn't armed until a reply lists it."""
+    one, another channel's or another web conversation's is replaced. The same call proposed again in a later turn
+    is kept once (twice in one turn is meant: "move it up two places"). A new call isn't armed until a reply
+    lists it."""
     cur = prefs.get(db, PREF) or {}
     fresh = get(db, channel)
     if fresh is None or (channel == "web" and fresh.get("thread_id") not in (None, thread_id)):
-        cur = {"channel": channel, "thread_id": thread_id, "calls": [], "last": cur.get("last")}
-    call = {"name": name, "args": args, "summary": summary}
+        last = cur.get("last") if cur.get("channel") == channel else None
+        cur = {"channel": channel, "thread_id": thread_id, "calls": [], "last": last}
+    call = {"name": name, "args": args, "summary": summary, "turn": turn_id}
     calls = list(cur.get("calls") or [])
-    if not any(c["name"] == name and c["args"] == args for c in calls):
+    if not any(c["name"] == name and c["args"] == args and c.get("turn") != turn_id for c in calls):
         calls.append(call)
     prefs.set_(db, PREF, {**cur, "turn_id": turn_id, "created_at": utcnow().isoformat(), "calls": calls,
                           "armed": False})
@@ -138,7 +151,16 @@ def arm(db: Session, channel: str, thread_id: int | None = None) -> None:
     """The pending list was just shown to the person: a yes/no now answers it, and its 30 minutes start again."""
     p = mine(db, channel, thread_id)
     if p is not None:
-        prefs.set_(db, PREF, {**p, "armed": True, "created_at": utcnow().isoformat()})
+        line = pending_line(db, channel, thread_id)
+        prefs.set_(db, PREF, {**p, "armed": True, "line": line, "created_at": utcnow().isoformat()})
+
+
+def sent(db: Session, body: str) -> None:
+    """Any WhatsApp message queued after the list (a command's answer, a card, the scheduler's) disarms it,
+    unless it is the reply that carries the list."""
+    p = get(db, "wa")
+    if p is not None and p.get("armed") and (not p.get("line") or p["line"] not in (body or "")):
+        prefs.set_(db, PREF, {**p, "armed": False})
 
 
 def disarm(channel: str) -> None:
@@ -216,12 +238,10 @@ def confirm(db: Session, channel: str) -> list[str]:
 
 def rejects(text: str) -> bool:
     """A "no" followed by what to do instead ("no, el de máquina", "mejor no, otro día")."""
-    from ..wa.router import norm
-
-    words = [_squash(w) for w in re.sub(r"[^a-z0-9 ]", " ", norm(text or "")).split()]
+    words = _words(text or "")
     if words[:1] == ["mejor"]:
         words = words[1:]
-    return len(words) > 1 and words[0] in NO
+    return len(words) > 1 and words[0] in NO and not any(w in PARTIAL for w in words[1:])
 
 
 def answer(channel: str, text: str, decision: str | None = None,

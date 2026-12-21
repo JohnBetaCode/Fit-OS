@@ -63,8 +63,9 @@ def spent_month_usd() -> float:
     """What every account spent on Claude this calendar month (local time). An account whose database can't
     be read is skipped with a warning: it must never turn the coach off or break a turn."""
     now = time.monotonic()
-    if _month_cache and now < _month_cache["until"]:
-        return _month_cache["total"]
+    cached = dict(_month_cache)  # one read: another thread may clear it at any moment (reset_month_cache)
+    if cached and now < cached["until"]:
+        return cached["total"]
     today = local_now()
     start = datetime(today.year, today.month, 1, tzinfo=local_tz())
     total = 0.0

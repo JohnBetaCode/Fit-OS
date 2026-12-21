@@ -28,6 +28,7 @@ from .tools import TOOLS, ToolError
 log = logging.getLogger("fitos.coach")
 
 MAX_ITER = 6
+MAX_PICTURES = 20  # images resent per conversation: every turn carries them all, and requests cap at 32 MB
 WA_MAX_CHARS = 1500
 
 
@@ -235,14 +236,26 @@ def _failed_turn(tid: int) -> tuple[str, bool]:
     return failed, True
 
 
-def _user_content(text: str, photo_ids: list[int]) -> tuple[list[dict], str]:
+def _pictures_in(db, thread: ChatThread) -> int:
+    rows = db.scalars(select(ChatMessage.content).where(ChatMessage.thread_id == thread.id,
+                                                        ChatMessage.role == "user")).all()
+    return sum(1 for c in rows if isinstance(c, list) for b in c if _is_photo_ref(b))
+
+
+def _user_content(text: str, photo_ids: list[int], room: int = MAX_PICTURES) -> tuple[list[dict], str]:
     """What a turn stores: a reference per picture (expanded when sent) plus a line naming it, and what the
-    Coach page shows."""
+    Coach page shows. Past `room` pictures in the conversation, a picture is only named (stored as text for
+    good, so what was already sent never changes)."""
     if not photo_ids:
         return [{"type": "text", "text": text}], text
     content: list[dict] = []
     caption = text.strip()
-    for pid in photo_ids:
+    for i, pid in enumerate(photo_ids):
+        if i >= room:
+            content.append({"type": "text", "text": _(
+                "[foto #{id}] (no la puedo ver: esta conversación ya tiene {n} imágenes) {caption}",
+                id=pid, n=MAX_PICTURES, caption=caption).rstrip()})
+            continue
         content.append({"type": "image", "source": {"type": "fitos_photo", "photo_id": pid}})
         content.append({"type": "text", "text": _("[foto #{id}] {caption}", id=pid, caption=caption) if caption
                         else _("[foto #{id}] (sin texto)", id=pid)})
@@ -256,13 +269,14 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
     if not llm_mod.available():
         return None, False
     client = llm_mod.get_llm()
-    content, visible = _user_content(text, list(photo_ids or []))
     from . import pending
 
     with session_scope() as db:
         outcome = pending.take_outcome(db, channel)
         thread = _thread_for(db, channel, thread_id)
         tid = thread.id
+        room = max(0, MAX_PICTURES - _pictures_in(db, thread))
+        content, visible = _user_content(text, list(photo_ids or []), room)
         _append(db, thread, "user", content, visible=visible)
         _append(db, thread, "system", _ficha(db, channel, outcome, tid))
         messages = _history(db, thread)
