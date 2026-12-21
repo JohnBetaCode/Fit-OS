@@ -7,6 +7,7 @@ The label dicts keep Spanish values (the source language); English lives in `i18
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable
 
 from sqlalchemy import exists, func, or_, select
@@ -214,6 +215,71 @@ def search(
     name = Exercise.name_en if lang() == "en" else func.coalesce(Exercise.name_es, Exercise.name_en)
     stmt = stmt.order_by(Exercise.is_staple.desc(), name, Exercise.id).limit(limit).offset(offset)
     return list(db.scalars(stmt))
+
+
+# Loose search for the coach: people write names half in Spanish, half in English, in any order.
+_STOP = frozenset({"de", "del", "la", "el", "los", "las", "en", "con", "a", "al", "y", "para", "por", "un", "una",
+                   "the", "with", "on", "of", "an", "to"})
+_SYNONYM_GROUPS = [
+    ("polea", "cable", "pulley"), ("mancuerna", "dumbbell"), ("barra", "barbell"),
+    ("maquina", "machine", "lever"), ("banco", "bench"),
+    ("single", "one arm", "single arm", "un brazo", "unilateral"), ("brazo", "arm"),
+    ("eliptica", "elliptical"), ("cinta", "treadmill"), ("escaladora", "stepmill", "stair"),
+    ("bici", "bicicleta", "bike", "cycle"), ("remo", "row"), ("jalon", "pulldown", "pull down"),
+    ("sentadilla", "squat"), ("zancada", "lunge"), ("gemelo", "pantorrilla", "calf", "calves"),
+    ("hombro", "shoulder", "delt"), ("pecho", "chest"), ("espalda", "back"), ("bajo", "low"),
+    ("alto", "high"), ("sentado", "seated"), ("inclinado", "incline"), ("declinado", "decline"),
+    ("martillo", "hammer"), ("cuerda", "rope"), ("rusa", "kettlebell"), ("v", "vgrip", "v bar"),
+    ("elevacion", "raise"), ("frontal", "front"), ("apertura", "fly"), ("prensa", "press"),
+    ("pierna", "leg"), ("fondo", "dip"), ("dominada", "pull up", "pullup", "chin"),
+    ("femoral", "hamstring"), ("cuadriceps", "quad"), ("gluteo", "glute"), ("cadera", "hip"),
+    ("abdomen", "abdominal", "crunch"), ("muerto", "deadlift"), ("giro", "twist"), ("ruso", "russian"),
+    ("tricep", "triceps"), ("bicep", "biceps"), ("empuje", "pushdown"),
+]
+SYNONYMS: dict[str, tuple[str, ...]] = {}
+for _group in _SYNONYM_GROUPS:
+    for _word in _group:
+        if " " not in _word:
+            SYNONYMS[_word] = tuple(dict.fromkeys((*SYNONYMS.get(_word, ()), *_group)))
+
+
+def _fold(text: str) -> str:
+    """Lowercase, no accents, only letters and digits separated by single spaces."""
+    plain = unicodedata.normalize("NFKD", (text or "").lower())
+    return " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in plain if not unicodedata.combining(c))))
+
+
+def _alternatives(token: str) -> set[str]:
+    words = {token, token[:-1]} if len(token) > 3 and token.endswith("s") else {token}
+    return {_fold(alt) for w in words for alt in SYNONYMS.get(w, (w,))}
+
+
+def _matches(alt: str, name: str) -> bool:
+    # one letter ("v") counts only as a whole word; longer words match the start of a word ("curl" → "curls")
+    pattern = rf"\b{re.escape(alt)}\b" if len(alt) == 1 else rf"\b{re.escape(alt)}"
+    return re.search(pattern, name) is not None
+
+
+def search_loose(db: Session, q: str, muscle: str | None = None, profile_tags: Iterable[str] | None = None,
+                 limit: int = 10) -> list[Exercise]:
+    """The coach's search: every word first (like the web); if that finds nothing, rank by how many words match,
+    across both names, with accents, stop words and a few Spanish/English synonyms taken care of."""
+    if not (q or "").strip():
+        return search(db, q=None, muscle=muscle, profile_tags=profile_tags, limit=limit)
+    tokens = [t for t in _fold(q).split() if t not in _STOP]
+    if not tokens:
+        return []
+    rows = search(db, q=q, muscle=muscle, profile_tags=profile_tags, limit=limit)
+    if rows:
+        return rows
+    alts = [_alternatives(t) for t in tokens]
+    scored = []
+    for ex in search(db, q=None, muscle=muscle, profile_tags=profile_tags, limit=5000):
+        name = _fold(f"{ex.name_es or ''} {ex.name_en or ''}")
+        score = sum(any(_matches(a, name) for a in group) for group in alts)
+        if score:
+            scored.append((-score, not ex.is_staple, len(ex.name_en or ex.name_es or ""), ex.id, ex))
+    return [row[-1] for row in sorted(scored, key=lambda r: r[:4])[:limit]]
 
 
 def get(db: Session, exercise_id: str) -> Exercise | None:

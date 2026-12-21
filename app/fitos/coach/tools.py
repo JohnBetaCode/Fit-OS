@@ -158,8 +158,9 @@ TOOLS += [
 
 
 def _ex_brief(ex: Exercise) -> dict:
-    return {"id": ex.id, "name": ex.display_name, "muscle": ex.primary_muscle, "equipment": ex.equipment_tag,
-            "pattern": ex.movement_pattern, "station": ex.station}
+    return {"id": ex.id, "name": ex.display_name, "name_es": ex.name_es, "name_en": ex.name_en,
+            "muscle": ex.primary_muscle, "equipment": ex.equipment_tag, "pattern": ex.movement_pattern,
+            "station": ex.station}
 
 
 def get_profile(db: Session, _a: dict) -> dict:
@@ -225,14 +226,14 @@ def get_exercise_history(db: Session, a: dict) -> dict:
 
 
 def search_exercises(db: Session, a: dict) -> list[dict]:
-    from ..catalog.service import search
+    from ..catalog.service import search_loose
 
     tags = None
     if a.get("equipment_profile_id"):
         ep = db.get(EquipmentProfile, a["equipment_profile_id"])
         tags = set(ep.tags) if ep else None
     limit = min(max(int(a.get("limit") or 10), 1), 25)
-    rows = search(db, q=a.get("query") or "", muscle=a.get("muscle"), profile_tags=tags, limit=limit)
+    rows = search_loose(db, a.get("query") or "", muscle=a.get("muscle"), profile_tags=tags, limit=limit)
     return [_ex_brief(e) for e in rows]
 
 
