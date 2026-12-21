@@ -112,6 +112,31 @@ def test_a_failed_llm_copy_stays_failed(db, monkeypatch):
     assert not [f for f in photos.photos_dir().rglob("*") if f.is_file()]
 
 
+def test_a_slow_llm_copy_is_tried_again_and_a_marker_error_isnt_fatal(db, monkeypatch):
+    """A timeout is transient (the warm-up runs before the picture is ever sent): not remembered as failed. And a
+    marker that can't be written (disk full) still gives None, not an exception."""
+    monkeypatch.setattr(photos.shutil, "which", lambda _n: "/usr/bin/ffmpeg")
+    ph = photos.save(db, JPEG, "image/jpeg", kind="inbox")
+    runs = []
+
+    def slow(cmd, **_kw):
+        runs.append(cmd)
+        raise subprocess.TimeoutExpired(cmd, 30)
+
+    monkeypatch.setattr(photos.subprocess, "run", slow)
+    assert photos.llm_jpeg(ph) is None and photos.llm_jpeg(ph) is None and len(runs) == 2
+
+    def broken(cmd, **_kw):
+        return subprocess.CompletedProcess(cmd, 1)
+
+    def full(self, *a, **k):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(photos.subprocess, "run", broken)
+    monkeypatch.setattr(Path, "touch", full)
+    assert photos.llm_jpeg(ph) is None
+
+
 # ── Task 2: coach tools ─────────────────────────────────────────────────────────────────────────────────────
 
 from datetime import timedelta  # noqa: E402
@@ -438,6 +463,21 @@ async def test_a_rejected_history_starts_a_fresh_thread(fake_llm, monkeypatch):
         assert [t.closed_at is not None for t in threads] == [True, False]
         assert [m.role for m in db.scalars(select(ChatMessage).where(ChatMessage.thread_id == threads[1].id)
                                            .order_by(ChatMessage.seq))] == ["user", "system", "assistant"]
+
+
+async def test_a_fresh_thread_after_a_refusal_has_room_for_the_picture(fake_llm, db_photo, monkeypatch):
+    monkeypatch.setattr(agent, "MAX_PICTURES", 1)
+    await agent.coach_turn("", photo_ids=[db_photo.id])  # the day's conversation is full now
+    real = fake_llm.chat
+
+    async def picky(purpose, **kw):
+        if len(kw["messages"]) > 2:
+            raise _BadRequest("prefix mismatch")
+        return await real(purpose, **kw)
+
+    monkeypatch.setattr(fake_llm, "chat", picky)
+    await agent.coach_turn("", photo_ids=[db_photo.id])
+    assert len(_images(fake_llm.calls[-1])) == 1  # the fresh conversation sees it
 
 
 @pytest.mark.usefixtures("world")

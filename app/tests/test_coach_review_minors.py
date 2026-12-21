@@ -118,3 +118,48 @@ def test_the_monthly_spend_survives_a_reset_from_another_thread(monkeypatch):
 
     monkeypatch.setattr(llm, "_month_cache", ClearedMidRead(total=1.25, until=time.monotonic() + 60))
     assert llm.spent_month_usd() == 1.25
+
+
+# ── final review ────────────────────────────────────────────────────────────
+
+
+async def test_two_moves_asked_in_one_message_stay_two_through_the_coach(world, fake_llm, fake_wa):  # noqa: F811
+    from test_coach_tools import _live
+
+    from fitos.coach import agent
+
+    with session_scope() as db:
+        plan, _ws = _live(db)
+        third = plan.items[2].id
+    up = {"planned_item_id": third, "direction": "up"}
+    _script(fake_llm, ("move_exercise", up), ("move_exercise", up))
+    await agent.coach_reply("súbelo dos puestos", channel="wa")
+    with session_scope() as db:
+        assert len(pending.get(db, "wa")["calls"]) == 2
+
+
+def test_dropping_one_of_two_equal_calls_keeps_the_other(db):
+    up = {"planned_item_id": 7, "direction": "up"}
+    for _ in range(2):
+        pending.add(db, "wa", None, "turn1", "move_exercise", up, "Subir X")
+    pending.drop(db, "wa", [pending.get(db, "wa")["calls"][1]])
+    assert len(pending.get(db, "wa")["calls"]) == 1
+
+
+@pytest.mark.parametrize("text", ["no, todo bien así", "no, déjalo todo igual", "no va"])
+def test_a_no_about_everything_still_rejects(text):
+    assert pending.classify(text) == "no" or pending.rejects(text)
+
+
+@pytest.mark.parametrize(("text", "said"), [("no va", "no"), ("no vale", "no"), ("no ok", "no")])
+def test_short_refusals_stay_a_plain_no(text, said):
+    assert pending.classify(text) == said
+
+
+async def test_the_rest_timer_doesnt_disarm_the_list(world, fake_llm, fake_wa):  # noqa: F811
+    d = local_today() + timedelta(days=2)
+    _script(fake_llm, ("rest_day", {"date": d.isoformat()}))
+    await sf.handle_text(0, "descanso el " + d.isoformat())
+    with session_scope() as db:
+        enqueue_text(db, "⏱️ Descanso listo", handler="rest")  # informational, asks nothing
+    assert await sf.handle_text(0, "sí") == "coach_confirm"

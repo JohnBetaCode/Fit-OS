@@ -606,8 +606,9 @@ Phase 1 (coach v0) includes the read tools plus `propose_session`, `swap_exercis
     30 minutes (each new one refreshes it), and one "sí" applies them all in one transaction (one "no" drops
     them all). Every coach reply that leaves changes waiting ends with a line the code writes ("⏳ Pendiente:
     …. ¿Lo hago? (sí/no)"), never the model, and only that reply arms them: after any other WhatsApp message
-    (a command's answer, a filed picture, a card, the scheduler's; checked where messages are queued) a typed
-    yes answers that message, and the next coach reply lists them again. The line goes into the message sent,
+    (a command's answer, a filed picture, the scheduler's; checked where messages are queued) a typed yes
+    answers that message, and the next coach reply lists them again. Messages that ask nothing (the rest
+    timer, an exercise card or clip, a logged set) leave the list armed. The line goes into the message sent,
     not into the stored thread. The coach's card says once what the last answer did (applied, dropped, expired,
     failed), so it never believes stale history. Yes/no is read tolerantly (stretched letters, "de una",
     "listo", filler like "hp" or "parce"); a reply with content ("sí, el primero") or a mixed one ("si una",

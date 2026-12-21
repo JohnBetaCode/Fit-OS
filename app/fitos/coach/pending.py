@@ -62,9 +62,14 @@ def classify(text: str) -> str | None:
         return None
     if head in YES and not any(w in NO for w in tail):
         return "yes"
-    if head in NO and not any(w in YES or w in PARTIAL for w in tail):
+    if head in NO and "si" not in tail and not _partial(words):
         return "no"
     return None
+
+
+def _partial(words: list[str]) -> bool:
+    """"no todos" / "no todo, porfa": only some of them (the coach asks which); not "no, todo bien así"."""
+    return len(words) > 1 and words[1] in PARTIAL and all(w in TAIL for w in words[2:])
 
 
 def _words(text: str) -> list[str]:
@@ -135,7 +140,11 @@ def drop(db: Session, channel: str, gone: list[dict]) -> None:
     """Take calls that can no longer apply off the list (the rest keep waiting)."""
     p = get(db, channel)
     if p is not None:
-        prefs.set_(db, PREF, {**p, "calls": [c for c in p["calls"] if c not in gone]})
+        left = list(p["calls"])
+        for c in gone:  # one entry per gone call: two equal ones from one turn are two changes
+            if c in left:
+                left.remove(c)
+        prefs.set_(db, PREF, {**p, "calls": left})
 
 
 def pending_line(db: Session, channel: str, thread_id: int | None = None) -> str:
@@ -155,9 +164,14 @@ def arm(db: Session, channel: str, thread_id: int | None = None) -> None:
         prefs.set_(db, PREF, {**p, "armed": True, "line": line, "created_at": utcnow().isoformat()})
 
 
-def sent(db: Session, body: str) -> None:
-    """Any WhatsApp message queued after the list (a command's answer, a card, the scheduler's) disarms it,
-    unless it is the reply that carries the list."""
+QUIET = {"rest", "card", "set", "next", "media", "video", "warmup"}  # tell, never ask: a yes isn't for them
+
+
+def sent(db: Session, body: str, handler: str | None = None) -> None:
+    """Any WhatsApp message queued after the list (a command's answer, the scheduler's) disarms it, unless it is
+    the reply that carries the list or one that asks nothing (the rest timer, a card)."""
+    if handler in QUIET:
+        return
     p = get(db, "wa")
     if p is not None and p.get("armed") and (not p.get("line") or p["line"] not in (body or "")):
         prefs.set_(db, PREF, {**p, "armed": False})
@@ -241,7 +255,7 @@ def rejects(text: str) -> bool:
     words = _words(text or "")
     if words[:1] == ["mejor"]:
         words = words[1:]
-    return len(words) > 1 and words[0] in NO and not any(w in PARTIAL for w in words[1:])
+    return len(words) > 1 and words[0] in NO and not _partial(words)
 
 
 def answer(channel: str, text: str, decision: str | None = None,

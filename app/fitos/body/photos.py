@@ -104,6 +104,13 @@ def _failed_path(f: Path) -> Path:
     return f.with_name(f"{f.stem}.llm.failed")
 
 
+def _mark_failed(failed: Path) -> None:
+    try:
+        failed.touch()
+    except OSError:
+        log.warning("could not remember a failed JPEG copy (%s)", failed.name)
+
+
 def llm_jpeg(ph: ProgressPhoto, timeout_s: float = 30.0) -> bytes | None:
     """The picture as Claude gets it: a JPEG with the long edge at most LLM_MAX_EDGE, made once and kept next to
     the original (mode 600) so every resend of a conversation carries the same bytes. None when the original is
@@ -124,15 +131,14 @@ def llm_jpeg(ph: ProgressPhoto, timeout_s: float = 30.0) -> bytes | None:
         res = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(f), "-vf", scale,
                               "-frames:v", "1", "-q:v", "3", str(tmp)], capture_output=True, timeout=timeout_s,
                              check=False)
-        if res.returncode != 0 or not tmp.is_file():
+        if res.returncode != 0 or not tmp.is_file():  # ffmpeg can't read it: it never will
             log.warning("could not make the JPEG copy of photo %s", ph.id)
-            failed.touch()
+            _mark_failed(failed)
             return None
         tmp.chmod(0o600)
         tmp.replace(out)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired):  # transient (slow, busy disk): tried again next time
         log.warning("could not make the JPEG copy of photo %s", ph.id, exc_info=True)
-        failed.touch()
         return None
     finally:
         tmp.unlink(missing_ok=True)

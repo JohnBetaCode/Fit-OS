@@ -60,12 +60,12 @@ def gym_chat() -> str:
     return (acc.wa_chat_id or "") if acc and acc.active else ""
 
 
-def _disarm_unless_listed(db: Session, chat_id: str | None, body: str) -> None:
+def _disarm_unless_listed(db: Session, chat_id: str | None, body: str, handler: str | None) -> None:
     """A message to the person's group after the coach's pending list means a yes no longer answers that list."""
     if chat_id is None or chat_id == gym_chat():  # the person's own group, not another chat
         from ..coach import pending  # noqa: PLC0415
 
-        pending.sent(db, body)
+        pending.sent(db, body, handler)
 
 
 def enqueue_text(db: Session, text: str, chat_id: str | None = None, handler: str | None = None,
@@ -73,7 +73,7 @@ def enqueue_text(db: Session, text: str, chat_id: str | None = None, handler: st
     chat = chat_id or gym_chat()
     if chat:
         expect_echo(chat, text)
-    _disarm_unless_listed(db, chat_id, text)
+    _disarm_unless_listed(db, chat_id, text, handler)
     msg = WaMessage(direction="out", chat_id=chat, kind="text", body=text, status="queued" if chat else "skipped",
                     handler=handler, planned_item_id=planned_item_id)
     db.add(msg)
@@ -89,7 +89,7 @@ def enqueue_media(
     chat = chat_id or gym_chat()
     if chat:
         expect_echo(chat, caption)
-    _disarm_unless_listed(db, chat_id, caption)
+    _disarm_unless_listed(db, chat_id, caption, handler)
     msg = WaMessage(
         direction="out", chat_id=chat, kind=kind, body=caption, media={"path": path},
         status="queued" if chat else "skipped", handler=handler, planned_item_id=planned_item_id,

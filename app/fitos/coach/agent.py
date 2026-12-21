@@ -174,8 +174,9 @@ def _propose(name: str, args: dict, channel: str, thread_id: int, turn_id: str) 
 
     with session_scope() as db:
         earlier = pending.calls(db, channel, thread_id)
-    same = next((c for c in earlier if c["name"] == name and c["args"] == (args or {})), None)
-    if same is not None:  # proposed again (the model forgot): it is already on the list, once
+    same = next((c for c in earlier if c["name"] == name and c["args"] == (args or {})
+                 and c.get("turn") != turn_id), None)
+    if same is not None:  # proposed again in a later turn (the model forgot): already on the list, once
         return _("PENDIENTE de confirmación: {summary}. La app le pide sí/no al final de tu respuesta; no digas que ya está hecho.",
                  summary=same["summary"]), False
     earlier, gone = _still_valid(earlier)
@@ -299,6 +300,7 @@ async def coach_turn(text: str, channel: str = "wa", thread_id: int | None = Non
                     db.get(ChatThread, tid).closed_at = utcnow()
                     thread = _thread_for(db, channel, None)
                     tid = thread.id
+                    content, visible = _user_content(text, list(photo_ids or []))  # a fresh one has room
                     _append(db, thread, "user", content, visible=visible)
                     _append(db, thread, "system", _ficha(db, channel, outcome, tid))
                     messages = _history(db, thread)
