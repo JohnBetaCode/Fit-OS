@@ -600,6 +600,10 @@ def _in_session(db: Session, ws: WorkoutSession, n: str, raw: str, quoted: bool 
             enqueue_text(db, _("¿Fueron {reps} reps con {w} kg? Escríbelo como *reps x kg*.", reps=e.reps,
                                w=cards.fmt_w(e.weight_kg)), handler="ambiguous")
             return "ambiguous"
+        from ..coach import llm as llm_mod  # noqa: PLC0415
+
+        if llm_mod.available():  # "hice elíptica 20 min", "me faltó el press": the coach reads what the parser can't
+            return "coach"
         enqueue_text(db, _("No entendí el set. Ejemplos: *10x40*, *8x22,5 rir2*, *12 bw*, *45s*.") + "\n\n"
                      + options_text(db), handler="parse_fail")
         return "parse_fail"

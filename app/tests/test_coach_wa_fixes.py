@@ -5,11 +5,15 @@ from __future__ import annotations
 
 import pytest
 from factories import make_exercise
+from test_coach_pending import fake_llm  # noqa: F401 (fixture)
 from test_coach_tools import _live
 from test_days import world  # noqa: F401 (fixture)
 
+import fitos.wa.session_flow as sf
 from fitos.catalog.service import search_loose
+from fitos.coach import llm as llm_mod
 from fitos.coach import tools
+from fitos.core.db import session_scope
 from fitos.core.models import PlannedItem
 from fitos.training import assist
 from fitos.training import service as tr
@@ -123,3 +127,19 @@ def test_log_after_the_workout_closed_needs_the_exercise(world, db):  # noqa: F8
     tr.finish_session(db, ws)
     with pytest.raises(tools.ToolError):
         tools.run(db, "log_set", {"sets": [{"reps": 8, "weight_kg": 50, "rir": 2}], "exercise_id": None})
+
+
+# ── text the set parser can't read ──────────────────────────────────────────
+
+async def test_unread_text_in_a_session_goes_to_the_coach(world, fake_llm, fake_wa):  # noqa: F811
+    with session_scope() as db:
+        _live(db)
+    fake_llm.script = [llm_mod.fake_message([llm_mod.fake_text("Anotado: elíptica 20 min.")])]
+    assert await sf.handle_text(0, "Hice elliptical 20min") == "coach"
+    assert fake_llm.calls and "Hice elliptical 20min" in str(fake_llm.calls[0]["messages"])
+
+
+async def test_unread_text_with_the_coach_off_gets_the_examples(world, fake_wa):  # noqa: F811
+    with session_scope() as db:
+        _live(db)
+    assert await sf.handle_text(0, "Hice elliptical 20min") == "parse_fail"
