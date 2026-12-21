@@ -18,6 +18,7 @@ from ..core.models import EquipmentProfile, Exercise, PlannedItem, WorkoutSessio
 from ..core.timeutil import local_today
 from ..i18n import _
 from ..training import service as tr
+from ..training import week as wk
 
 
 class ToolError(Exception):
@@ -102,7 +103,8 @@ TOOLS += [
      "entreno), con un peso objetivo opcional en kg (`weight_kg`, p. ej. «agrégame esta máquina con 40 kg»). Usa "
      "search_exercises antes para el id.",
      "input_schema": _obj({"exercise_id": {"type": "string"},
-                           "weight_kg": {"type": "number", "description": "kg objetivo; 0 = sin peso"}})},
+                           "weight_kg": {"type": "number", "description": "kg objetivo; 0 = sin peso"},
+                           "minutes": {"type": "number", "description": "cardio: minutos; 0 = 20–25"}})},
     {"name": "remove_exercise", "description": "Quita un ejercicio del plan de hoy (durante el entreno queda como "
      "saltado; no si ya tiene series).", "input_schema": _obj({"planned_item_id": {"type": "integer"}})},
     {"name": "move_exercise", "description": "Sube o baja un ejercicio en el orden del plan de hoy.",
@@ -515,9 +517,17 @@ def add_exercise(db: Session, a: dict) -> dict:
     kg = a.get("weight_kg") or None  # 0 (the strict schema's "none") or null: no target weight
     if kg is not None and (isinstance(kg, bool) or not isinstance(kg, int | float) or not 0 < kg <= 500):
         raise ToolError(_("peso fuera de rango: {kg}", kg=kg))
+    minutes = a.get("minutes") or None  # 0 or null: the default 20–25
+    if minutes is not None:
+        if isinstance(minutes, bool) or not isinstance(minutes, int | float) or not 0 < minutes <= 300:
+            raise ToolError(_("minutos fuera de rango: {n}", n=minutes))
+        ex = db.get(Exercise, str(a.get("exercise_id")))
+        if ex is not None and not wk.is_cardio(ex):
+            raise ToolError(_("los minutos son solo para cardio"))
+        minutes = round(minutes)
     summary = summarize(db, "add_exercise", a)
     plan = _today_plan(db)
-    item = _service(lambda: assist.add(db, plan, exercise_id=str(a.get("exercise_id"))))
+    item = _service(lambda: assist.add(db, plan, exercise_id=str(a.get("exercise_id")), minutes=minutes))
     if kg is not None:
         item.target_weight_kg = float(kg)
     return {"ok": True, "planned_item_id": item.id, "summary": summary}
@@ -671,6 +681,9 @@ def summarize(db: Session, name: str, a: dict) -> str:
         return _("Plan del {day}: {focus}, {n} ejercicios", day=day("date"), focus=a.get("focus") or "",
                  n=len(a.get("items") or []))
     if name == "add_exercise":
+        if a.get("minutes"):
+            return _("Agregar {name} al plan de hoy, {m} min", name=ex_name("exercise_id"),
+                     m=f"{a['minutes']:g}")
         if a.get("weight_kg"):
             return _("Agregar {name} al plan de hoy con {kg} kg", name=ex_name("exercise_id"),
                      kg=f"{a['weight_kg']:g}")

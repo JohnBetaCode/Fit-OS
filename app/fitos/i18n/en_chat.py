@@ -192,6 +192,7 @@ EN: dict[str, str] = {
     "no hay ejercicio actual": "no current exercise",
     "set fuera de rango: {set}": "set out of range: {set}",
     "peso fuera de rango: {kg}": "weight out of range: {kg}",
+    "los minutos son solo para cardio": "minutes are only for cardio",
     "no existe la foto {id}": "there is no photo {id}",
     "tipo de foto no válido: {kind}": "invalid photo type: {kind}",
     "pose no válida: {pose} (front, side, back o null, solo con body)":
@@ -309,6 +310,7 @@ EN: dict[str, str] = {
     "(reemplaza «{focus}»)": "(replaces “{focus}”)",
     "Agregar {name} al plan de hoy": "Add {name} to today's plan",
     "Agregar {name} al plan de hoy con {kg} kg": "Add {name} to today's plan at {kg} kg",
+    "Agregar {name} al plan de hoy, {m} min": "Add {name} to today's plan, {m} min",
     "(imagen #{id} borrada)": "(picture #{id} deleted)",
     "(no pude abrir la imagen #{id})": "(couldn't open picture #{id})",
     "[foto #{id}] {caption}": "[photo #{id}] {caption}",

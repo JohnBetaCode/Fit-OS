@@ -305,7 +305,7 @@ def reroll(db: Session, item: PlannedItem, rng: random.Random | None = None) -> 
 
 
 def add(db: Session, plan: PlannedSession, exercise_id: str | None = None, group: str | None = None,
-        rng: random.Random | None = None) -> PlannedItem:
+        rng: random.Random | None = None, minutes: int | None = None) -> PlannedItem:
     """Add an exercise (by id, or a random one for a group) to the plan, before or during the workout."""
     if exercise_id is None:
         muscles = GROUPS.get(group or "")
@@ -318,19 +318,33 @@ def add(db: Session, plan: PlannedSession, exercise_id: str | None = None, group
             raise ValueError(_("No encontré ejercicios para eso con el equipo de hoy."))
         exercise_id = ex.id
     if plan.status in wk.EDITABLE:
-        return wk.add_item(db, plan, exercise_id)
+        return wk.add_item(db, plan, exercise_id, minutes=minutes)
     if _live(db, plan) is None:
         raise ValueError(_("Ese plan ya empezó o terminó: no se puede editar"))
     ex = db.get(Exercise, exercise_id)
     if ex is None:
         raise LookupError(exercise_id)
+    return append_item(db, plan, ex, minutes=minutes)
+
+
+def append_item(db: Session, plan: PlannedSession, ex: Exercise, minutes: int | None = None,
+                status: str | None = None) -> PlannedItem:
+    """A new item at the end of a plan that already started (no checks): 3 sets with a target, or cardio timed."""
     lo, hi = COMPOUND_REPS if ex.mechanic == "compound" else ISOLATION_REPS
     slot = {"slot": "added", "pattern": ex.movement_pattern, "muscle": ex.primary_muscle, "sets": 3,
             "rep_min": lo, "rep_max": hi, "target_rir": 2}
-    ep = db.get(EquipmentProfile, plan.equipment_profile_id) if plan.equipment_profile_id else None
-    t = _target(db, ex, slot, ep, (ep.loads or {}) if ep else {})
-    item = PlannedItem(order_idx=len(plan.items), slot=slot, exercise_id=ex.id, sets=3, rep_min=t.rep_min,
-                       rep_max=t.rep_max, target_rir=2, target_weight_kg=t.weight_kg, target_note=t.note or None)
+    if wk.is_cardio(ex):
+        slot["duration_min"] = wk.cardio_minutes(minutes)
+        item = PlannedItem(order_idx=len(plan.items), slot=slot, exercise_id=ex.id, sets=1, rep_min=1, rep_max=1,
+                           target_rir=2)
+    else:
+        ep = db.get(EquipmentProfile, plan.equipment_profile_id) if plan.equipment_profile_id else None
+        t = _target(db, ex, slot, ep, (ep.loads or {}) if ep else {})
+        item = PlannedItem(order_idx=len(plan.items), slot=slot, exercise_id=ex.id, sets=3, rep_min=t.rep_min,
+                           rep_max=t.rep_max, target_rir=2, target_weight_kg=t.weight_kg,
+                           target_note=t.note or None)
+    if status:
+        item.status = status
     plan.items.append(item)
     db.flush()
     return item

@@ -169,17 +169,27 @@ def swap_item(db: Session, item: PlannedItem, exercise_id: str) -> PlannedItem:
     return item
 
 
-def add_item(db: Session, plan: PlannedSession, exercise_id: str, sets: int = 3) -> PlannedItem:
+def is_cardio(ex: Exercise) -> bool:
+    """Cardio is planned and logged in minutes (1 × 20–25 min), never as sets of reps."""
+    return ex.load_kind == "duration" and ex.movement_pattern == "cardio"
+
+
+def cardio_minutes(minutes: int | None) -> list[int]:
+    return [int(minutes), int(minutes)] if minutes else [20, 25]
+
+
+def add_item(db: Session, plan: PlannedSession, exercise_id: str, sets: int = 3,
+             minutes: int | None = None) -> PlannedItem:
     _editable(plan)
     ex = db.get(Exercise, exercise_id)
     if ex is None:
         raise LookupError(exercise_id)
-    timed = ex.load_kind == "duration" and ex.movement_pattern == "cardio"
+    timed = is_cardio(ex)
     lo, hi = (8, 12) if ex.mechanic == "compound" else (10, 15)
     slot = {"slot": "added", "pattern": ex.movement_pattern, "muscle": ex.primary_muscle, "sets": sets,
             "rep_min": lo, "rep_max": hi, "target_rir": 2}
     if timed:
-        slot["duration_min"] = [20, 25]
+        slot["duration_min"] = cardio_minutes(minutes)
         item = PlannedItem(order_idx=len(plan.items), slot=slot, exercise_id=ex.id, sets=1, rep_min=1, rep_max=1,
                            target_rir=2)
     else:
