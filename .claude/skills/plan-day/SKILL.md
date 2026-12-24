@@ -28,7 +28,8 @@ Look at:
 - `recovery`: status per muscle (`fatigued` red, `recovering` orange, `ready` green) and `ready_in_h`.
 - `week.hard_sets_by_muscle` vs `week.target_hard_sets`: hard sets in the last 7 days (a window that moves daily,
   not the calendar week): what's behind.
-- `exercises`: what they already do, `last_top` set, `best`, `max_kg`. `sessions`: recent workouts set by set.
+- `sessions`: every working set (kg, reps, RIR) of the last 42 days, the evidence for loads (section 5).
+  `exercises`: what they already do, `best`, `max_kg`, and `last_top`: only the heaviest set of the last day.
 - `plans`: what's already written for the coming days.
 - `sessions[].notes`: how they arrived last time ("Sleep 2/5 · Energy 3/5"), and set-by-set what they really did
   (a day cut short, an exercise they swapped in, a pyramid instead of one load).
@@ -46,7 +47,7 @@ A='<json>'`). Skip any that comes back empty: not every account has a wearable, 
 make -s tool-remote U=<u> T=get_rest_summary                       # illness flags, last night vs usual
 make -s tool-remote U=<u> T=get_activities A='{"from":"<7 days ago>","to":"<today>"}'   # runs, football...
 make -s tool-remote U=<u> T=get_labs                               # blood work with status and targets
-make -s photos-remote U=<u> KIND=meal                         # meals (JSON lines) with their analysis
+make -s photos-remote U=<u> KIND=meal                         # meal photos: ids and dates (text: get_meals)
 ```
 What each one changes:
 | Source | Look at | Changes the plan when |
@@ -58,7 +59,7 @@ What each one changes:
 | Last session | notes, what was skipped, RIR 0 everywhere | skipped muscles come first; RIR 0 on most sets → keep loads, don't raise |
 | Body composition | fat % and lean mass trend | recomposition stalled → more steps/zone-2, not more sets; say food decides it |
 | Labs | markers off target (`status`) | high LDL / low HDL / high glucose or triglycerides → add or lengthen zone-2 cardio (20–30 min); nothing heavier |
-| Meals | scores and protein in the analyses | low protein or low scores → one line about food in the rationale; never change loads for it |
+| Meals | scores and protein in the analyses | low protein or low scores → one line about food in the rationale; never change loads for it (how they eat over weeks: nutrition-review) |
 | Injuries | active `injuries` and their notes | never load the area; pick a variant that spares it (e.g. neck: no shrugs, no heavy bar on the traps) |
 
 ## 3. Decide the day
@@ -87,9 +88,20 @@ make catalog-search-remote U=<u> MUSCLE=hamstrings EQUIPMENT=dumbbell PLACE=gym
 
 ## 5. Loads and reps (double progression)
 - Rep ranges by goal: hypertrophy 6–10 compound / 10–15 isolation; strength 3–6 compound; health 8–15.
-- From their last top sets: all sets at the top of the range (at the target RIR or better) → raise the load one
-  step (machines and barbell ~2.5–5 kg, dumbbells to the next pair, ~1–2 kg); otherwise keep the load and aim
-  for +1 rep. A bad last session (well below the range) → keep or drop ~5–10%.
+- **Load check, set by set, for every exercise.** Before writing a load, read ALL its sets in the last session
+  and the one before: they are in `sessions[].exercises[].sets`, already in the JSON. `last_top` alone hides a
+  top load that lasted one set. Only if its `last_date` is older than `sessions` reaches:
+  `make -s tool-remote U=<u> T=get_exercise_history A='{"exercise_id":"<id>"}'` (`sets`, newest day first,
+  warm-ups not marked; `e1rm_trend`).
+  1. Working load = the heaviest one held for 3+ sets (for all of them, if they did fewer). A top load held for
+     1–2 sets before dropping is not it. A pyramid has none: take the load with most sets in the range, say so.
+  2. All its sets at the top of the range at the target RIR or better → up one step (machines and barbell
+     ~2.5–5 kg, dumbbells to the next pair, ~1–2 kg; an `assisted_machine` goes down, its kg are help).
+     Otherwise the same load, +1 rep.
+  3. Below the working load only with the reason written in the item's note: red recovery, tired today, injury,
+     or a last session well below the range (−5–10%).
+- **Numbers from another day get the same check again.** A plan or proposal made earlier carries that day's
+  fatigue; logged sets are evidence, proposals are not.
 - RIR: 1–2 on compounds, 0–1 on isolation. Beginners 2–3.
 - New exercise: a conservative start (about 60–70% of a related lift they know, per hand for dumbbells) and a
   note "calibra: si salen fáciles, sube". Or leave `weight_kg` out and the app suggests calibration.
@@ -112,8 +124,16 @@ items:
 - `make plan-remote U=<u> FILE=/tmp/plan.yaml DRY=1` → fix anything it rejects (unknown id, out-of-range values).
 - `rationale` says in one or two lines what decided the day, with numbers (red muscles, what's behind, the
   wearable, a lab marker if it changed the cardio).
-- Show the plan as a table (exercise, sets × reps, kg, why), plus what changed and what's new. Ask only if a
-  choice is really theirs (e.g. skipping a red muscle group); otherwise save:
+- Show the plan as this control table, one row per exercise (made-up values):
+
+  | Exercise | Last session's sets | Proposed | Reason | Muscle, 7 days + today / cap |
+  |---|---|---|---|---|
+  | Leg press | 8 Jan: 95 × 12/12/12, RIR 1 | 4 × 8–12 @ 100 kg | all at the top: one step up | quads 9 + 4 / 20 |
+
+  (`week.hard_sets_by_muscle` + this plan's sets / the top of `week.target_hard_sets`.) Under it: the muscles in
+  red and how the plan treats them; each standing rule in `coach_notes`, met or why not; what changed and what's
+  new.
+- Ask only if a choice is really theirs (e.g. skipping a red muscle group); otherwise save:
   `make plan-remote U=<u> FILE=/tmp/plan.yaml`, then delete the temp file.
 - The plan appears in Today/Train and in the WhatsApp morning message. They can still swap anything on the spot.
 

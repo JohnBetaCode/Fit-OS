@@ -1,6 +1,6 @@
 ---
 name: session-review
-description: "Honest coach's review of a finished workout in Fit-OS, in the chat: what went well and what didn't, with numbers, against the plan, the last sessions and the last 7 days, plus whether they should train more, less or differently. Use when they ask how their workout went or want feedback (\"¿cómo estuvo mi entreno?\", \"sé honesto\", \"qué hice mal\", \"debería entrenar más?\", \"review my session\"). Reads `fitos context`; never changes data. For a quick mid-workout tally use session-status; to write the next day, plan-day."
+description: "Honest coach's review of a finished workout in Fit-OS, in the chat: what went well and what didn't, with numbers, against the plan, the last sessions and the last 7 days, plus whether they should train more, less or differently. Use when they ask how their workout went or want feedback (\"¿cómo estuvo mi entreno?\", \"sé honesto\", \"qué hice mal\", \"debería entrenar más?\", \"review my session\"). Reads `fitos context`; never changes data. For a quick mid-workout tally use session-status; for progress over weeks, progress-review; for food, nutrition-review; to write the next day, plan-day."
 ---
 
 # Review a workout like an honest coach
@@ -50,7 +50,7 @@ make -s context-remote U=<u> DATE=<YYYY-MM-DD> > /tmp/fitos-review.json   # read
 3. **The week**: a table of hard sets per muscle vs the target, flagging over and under.
 4. **¿Entrenar más?**: a straight answer: more, less, or the same amount distributed differently, and why.
    For fat-loss or recomposition goals, say plainly that food decides most of it and there's no data on it
-   (unless there is).
+   (unless there is: nutrition-review reads it).
 5. **One rule for next time**: a single concrete instruction ("haz el plan tal cual; si sobra energía, sube
    peso, no agregues ejercicios").
 

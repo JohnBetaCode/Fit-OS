@@ -1,6 +1,6 @@
 ---
 name: session-status
-description: "Give the person a short text balance of today's workout in Fit-OS, right in the chat: what's done set by set, what's still pending, totals per muscle, how it sits against the last 7 days and what's sensible next. Use when they ask how it's going mid-workout or after it (\"¿cómo voy?\", \"dame el balance\", \"resumen de hoy\", \"qué me falta\", \"how am I doing\", \"session summary\"). Reads `live` from `fitos context`; it never changes data."
+description: "Give the person a short text balance of today's workout in Fit-OS, right in the chat: what's done set by set, what's still pending, totals per muscle, how it sits against the last 7 days and what's sensible next. Use when they ask how it's going mid-workout or after it (\"¿cómo voy?\", \"dame el balance\", \"resumen de hoy\", \"qué me falta\", \"how am I doing\", \"session summary\"). Reads `live` from `fitos context`; it never changes data. Today only: for progress over weeks (\"¿cómo vamos?\") use progress-review."
 ---
 
 # Today's balance, as text
