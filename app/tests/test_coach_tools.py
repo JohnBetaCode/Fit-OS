@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from fitos.coach import tools
@@ -42,7 +44,7 @@ def test_run_calls_the_handler(db):
 # ── read tools ──────────────────────────────────────────────────────────────
 from datetime import timedelta  # noqa: E402
 
-from factories import make_catalog  # noqa: E402
+from factories import log_session, make_catalog  # noqa: E402
 
 from fitos.core import prefs  # noqa: E402
 from fitos.core.models import Activity, BodyMetric  # noqa: E402
@@ -110,6 +112,26 @@ def test_get_plans_lists_items(db):
     out = tools.run(db, "get_plans", {"from": d.isoformat(), "to": (d + timedelta(days=1)).isoformat()})
     assert [p["date"] for p in out] == [d.isoformat(), (d + timedelta(days=1)).isoformat()]
     assert out[0]["items"][0]["sets"] == 4 and out[0]["items"][0]["exercise_id"] == "db_row"
+
+
+def test_every_read_answers_in_json_after_a_workout(db, vault):
+    """The coach, MCP and `fitos tool` all send the answer through json.dumps(default=str), which converts values
+    but not dict keys: a date key made get_metrics fail for anyone with a logged workout."""
+    make_catalog(db)
+    today = local_today()
+    log_session(db, today, "db_bench", [(10, 20.0, 2)])
+    known = {"exercise_id": "db_bench", "query": "press", "from": today.isoformat(), "to": today.isoformat()}
+    failed = {}
+    for t in tools.specs({"read"}):
+        if t["name"] == "find_alternatives":  # needs a live workout
+            continue
+        args = {k: known.get(k) for k in t["input_schema"].get("required", [])}
+        try:
+            json.dumps(tools.run(db, t["name"], args), default=str)
+        except TypeError as e:
+            failed[t["name"]] = str(e)
+    assert not failed
+    assert tools.run(db, "get_metrics", {})["consistency"]["days"] == {today.isoformat(): 1}
 
 
 def test_get_context_and_composition(db):

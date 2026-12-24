@@ -259,9 +259,11 @@ def get_metrics(db: Session, _a: dict) -> dict:
     today = local_today()
     week_start = today - timedelta(days=today.weekday())
     prof = body.get_profile(db)
+    cons = m.consistency(db, weeks=12, target_per_week=prof.days_per_week)
+    cons["days"] = {d.isoformat(): n for d, n in cons["days"].items()}  # json.dumps rejects date keys
     return {"week_start": week_start.isoformat(),
             "hard_sets_by_muscle": {k: round(v, 1) for k, v in m.weekly_hard_sets_by_muscle(db, week_start).items()},
-            "consistency": m.consistency(db, weeks=12, target_per_week=prof.days_per_week),
+            "consistency": cons,
             "recent_prs": m.recent_prs(db, 10)}
 
 
