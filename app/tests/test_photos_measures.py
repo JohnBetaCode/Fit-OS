@@ -240,6 +240,27 @@ def test_meals_show_as_cards_with_score(world):
         assert "7/10" in meals  # the day's average
 
 
+def test_a_new_photo_never_shows_the_deleted_one_from_the_browser_cache(world):
+    """SQLite gives the id of the last deleted photo to the next one: same address, another picture."""
+    def upload(c, data: bytes) -> str:
+        c.post("/progreso/fotos", data={"kind": "meal"}, files=[("files", ("a.jpg", data, "image/jpeg"))])
+        with session_scope() as db:
+            return f"/fotos/{db.scalar(select(ProgressPhoto.id))}"
+
+    with TestClient(app) as c:
+        url = upload(c, JPEG)
+        first = c.get(url)
+        assert "no-cache" in first.headers["cache-control"]  # keep it, but ask before showing it
+        tag = {"If-None-Match": first.headers["etag"]}
+        again = c.get(url, headers=tag)
+        assert again.status_code == 304 and again.content == b""  # unchanged: not sent again
+        assert c.post(f"/progreso{url}/borrar", follow_redirects=False).status_code == 303
+        assert c.get(url).status_code == 404
+        assert upload(c, JPEG + b"1") == url
+        new = c.get(url, headers=tag)
+        assert new.status_code == 200 and new.content == JPEG + b"1"
+
+
 def test_meal_photo_actions_return_to_nutrition(world):
     with TestClient(app) as c:
         up = c.post("/progreso/fotos", data={"kind": "meal"}, files=[("files", ("b.jpg", JPEG, "image/jpeg"))],

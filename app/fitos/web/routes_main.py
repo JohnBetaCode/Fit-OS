@@ -8,7 +8,7 @@ import logging
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -530,14 +530,18 @@ def set_photo_kind(photo_id: int, kind: str = Form(...), pose: str | None = Form
 
 
 @router.get("/fotos/{photo_id}")
-def photo_file(photo_id: int, db: Session = Depends(get_db)):
+def photo_file(photo_id: int, request: Request, db: Session = Depends(get_db)):
     from fastapi.responses import FileResponse
 
     ph = db.get(ProgressPhoto, photo_id)
     f = photos.file_of(ph) if ph else None
     if f is None:
         raise HTTPException(404)
-    return FileResponse(f, media_type=ph.mimetype, headers={"Cache-Control": "private, max-age=86400"})
+    # the browser keeps it but asks first: a deleted photo's id can go to the next one (file names never repeat)
+    headers = {"Cache-Control": "private, no-cache", "ETag": f'"{f.stem}"'}
+    if request.headers.get("if-none-match", "").removeprefix("W/") == headers["ETag"]:
+        return Response(status_code=304, headers=headers)
+    return FileResponse(f, media_type=ph.mimetype, headers=headers)
 
 
 @router.post("/progreso/fotos/{photo_id}/borrar")
