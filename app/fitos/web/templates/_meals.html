@@ -1,5 +1,5 @@
 {# Meal gallery (Nutrition tab): one tile per dish; a tap opens the days you ate it, each with its photo and the coach's
-   score and estimate. Needs dishes, day_scores and today. #}
+   score and estimate. Needs dishes, slots, day_scores and today. #}
   {% macro score_badge(score, cls="") %}<span class="{{ cls }} rounded-full px-2 py-0.5 text-sm font-semibold num {% if score >= 8 %}bg-good text-black{% elif score >= 6 %}bg-warn text-black{% else %}bg-bad text-white{% endif %}">{{ '%g'|format(score) }}/10</span>{% endmacro %}
   {% macro days_label(n) %}{% if n == 1 %}{{ _("1 día") }}{% else %}{{ _("{n} días", n=n) }}{% endif %}{% endmacro %}
   {% macro dish_name(d) %}{{ d.name or (d.meals[0][1].label if d.meals[0][1]) or d.meals[0][0].note or _("Comida") }}{% endmacro %}
@@ -14,10 +14,15 @@
       </form>
     </div>
     {% if dishes %}
+    {% if slots|length > 1 %}
+    <div class="flex flex-wrap gap-1.5 mb-3" role="group" aria-label="{{ _("Filtrar por comida") }}">
+      {% for k, name in [("", _("Todas"))] + slots|items|list %}<button type="button" data-slot="{{ k }}" aria-pressed="{{ 'false' if k else 'true' }}" class="chip px-3 py-1 cursor-pointer hover:text-ink aria-pressed:border-accent aria-pressed:text-ink">{{ name }}</button>{% endfor %}
+    </div>
+    {% endif %}
     <div class="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3 items-start">
       {% for d in dishes %}
       {% set ph, card = d.meals[0] %}
-      <button type="button" class="meal-card group text-left min-w-0" data-dish="dish-{{ ph.id }}">
+      <button type="button" class="meal-card group text-left min-w-0" data-dish="dish-{{ ph.id }}" data-slots="{{ d.slots|sort|join(' ') }}">
         <span class="relative block rounded-xl overflow-hidden border border-line group-hover:border-accent/60">
           <img src="/fotos/{{ ph.id }}" class="w-full aspect-square object-cover bg-panel2" loading="lazy" alt="">
           {% if card and card.score is not none %}{{ score_badge(card.score, "absolute top-1.5 right-1.5 shadow text-xs") }}{% endif %}
@@ -68,8 +73,11 @@
     {% endfor %}
     <script>
     document.getElementById("comidas").addEventListener("click", function (e) {
-      const tile = e.target.closest("[data-dish]");
-      if (tile) document.getElementById(tile.dataset.dish).showModal();
+      const tile = e.target.closest("[data-dish]"), chip = e.target.closest("[data-slot]"), slot = chip && chip.dataset.slot;
+      if (chip) {
+        this.querySelectorAll("[data-slot]").forEach(c => c.setAttribute("aria-pressed", c === chip));
+        this.querySelectorAll("[data-dish]").forEach(t => { t.hidden = slot !== "" && !t.dataset.slots.split(" ").includes(slot); });
+      } else if (tile) document.getElementById(tile.dataset.dish).showModal();
       else if (e.target.matches("dialog") || e.target.closest("[data-dish-close]")) e.target.closest("dialog").close();
     });
     </script>

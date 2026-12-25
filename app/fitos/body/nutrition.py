@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..core.models import ProgressPhoto
+from ..i18n import pick
 from . import photos, readiness
 from . import service as body
 
@@ -134,10 +135,40 @@ class Dish:
     def days(self) -> list[date]:
         return list(dict.fromkeys(ph.taken_on for ph, _card in self.meals))
 
+    @property
+    def slots(self) -> set[str]:
+        """The meals of the day it was eaten at (the same plate can be a breakfast and a dinner)."""
+        found = (meal_slot(card.label if card and card.label else ph.note) for ph, card in self.meals)
+        return {s for s in found if s}
 
-def _dish_key(name: str) -> str:
-    plain = "".join(c for c in unicodedata.normalize("NFKD", name.lower()) if not unicodedata.combining(c))
+
+def _plain(text: str) -> str:
+    """Lower case words without accents or punctuation."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
     return " ".join(re.findall(r"\w+", plain))
+
+
+# meal of the day → its words in a meal's name; after training wins ("snack post-entreno", "comida post-entreno")
+MEAL_SLOTS = {
+    "post_workout": re.compile(r"\bpost ?(entren|work|gym)"),
+    "breakfast": re.compile(r"\b(desayuno|breakfast)\b"),
+    "lunch": re.compile(r"\b(almuerzo|lunch)\b"),
+    "dinner": re.compile(r"\b(comida|cena|dinner|supper)\b"),
+}
+
+
+def meal_slot(label: str | None) -> str | None:
+    """"snack post-entreno" → "post_workout"; None when the name doesn't say which meal it was."""
+    text = _plain(label or "")
+    return next((slot for slot, rx in MEAL_SLOTS.items() if rx.search(text)), None)
+
+
+def slot_labels(dishes: list[Dish]) -> dict[str, str]:
+    """The filter of the meal gallery, in the order of the day: only meals there are photos of."""
+    names = {"breakfast": pick("Desayuno", "Breakfast"), "lunch": pick("Almuerzo", "Lunch"),
+             "dinner": pick("Comida", "Dinner"), "post_workout": pick("Post-entreno", "Post-workout")}
+    have = {s for d in dishes for s in d.slots}
+    return {k: v for k, v in names.items() if k in have}
 
 
 def dishes(db: Session) -> list[Dish]:
@@ -148,7 +179,7 @@ def dishes(db: Session) -> list[Dish]:
                          .order_by(ProgressPhoto.taken_on.desc(), ProgressPhoto.id)):
         card = photos.meal_card(ph.analysis)
         name = card.dish if card else None
-        key = (_dish_key(name) if name else "") or ph.id
+        key = (_plain(name) if name else "") or ph.id
         out.setdefault(key, Dish(name, [])).meals.append((ph, card))
     return list(out.values())
 

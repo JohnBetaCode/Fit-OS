@@ -3,6 +3,7 @@ summed from meal-photo estimates. All values are synthetic."""
 
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 
 import pytest
@@ -209,6 +210,41 @@ def test_meals_are_a_gallery_with_the_days_of_each_dish(db):
     for back in (1, 3, 8):
         assert fmt_date(on - timedelta(days=back)) in eggs
     assert fmt_date(on - timedelta(days=2)) not in eggs
+
+
+@pytest.mark.parametrize(("label", "slot"), [
+    ("desayuno", "breakfast"), ("Breakfast", "breakfast"), ("almuerzo", "lunch"), ("lunch", "lunch"),
+    ("comida", "dinner"), ("Cena", "dinner"), ("dinner", "dinner"), ("post-entreno", "post_workout"),
+    ("snack post-entreno", "post_workout"), ("comida post entreno", "post_workout"),
+    ("post-workout snack", "post_workout"), ("onces", None), ("", None), (None, None)])
+def test_meal_slot_from_the_name_the_coach_gave_it(label, slot):
+    assert nutrition.meal_slot(label) == slot
+
+
+def test_the_gallery_filters_by_the_meals_you_have(db):
+    on = local_today()
+    body.ensure_defaults(db).onboarded = True
+    _meal(db, on, _plate("4 huevos."))
+    _meal(db, on - timedelta(days=1), _plate("4 huevos.").replace("desayuno", "comida"))  # the same plate, at night
+    _meal(db, on, _plate("Batido.").replace("desayuno", "snack post-entreno"))
+    _meal(db, on, _plate("Fruta.").replace("desayuno", "onces"))
+    assert [d.slots for d in nutrition.dishes(db)] == [{"breakfast", "dinner"}, {"post_workout"}, set()]
+    db.commit()
+    with TestClient(app) as c:
+        html = c.get("/nutricion").text
+        assert re.findall(r'data-slot="(\w*)"', html) == ["", "breakfast", "dinner", "post_workout"]  # no lunch: no chip
+        assert 'data-slots="breakfast dinner"' in html and 'data-slots=""' in html
+        prefs.set_(db, "language", "en")
+        db.commit()
+        assert "Dinner" in c.get("/nutricion").text
+
+
+def test_no_filter_when_there_is_nothing_to_tell_apart(db):
+    body.ensure_defaults(db).onboarded = True
+    _meal(db, local_today(), _plate("4 huevos."))
+    db.commit()
+    with TestClient(app) as c:
+        assert "data-slot=" not in c.get("/nutricion").text
 
 
 def test_nutrition_page_says_the_goal_fat_per_kilo(db, vault):

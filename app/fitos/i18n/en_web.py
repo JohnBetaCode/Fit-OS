@@ -124,6 +124,8 @@ EN: dict[str, str] = {
     "proteína": "protein",
     "Sin análisis": "No analysis yet",
     "1 día": "1 day",
+    "Filtrar por comida": "Filter by meal",
+    "Todas": "All",
     "{n} días": "{n} days",
     "Ver foto": "Open photo",
     "Es del cuerpo": "It's a body photo",
