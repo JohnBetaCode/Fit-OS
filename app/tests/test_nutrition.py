@@ -13,7 +13,7 @@ from fitos.body import service as body
 from fitos.core import prefs
 from fitos.core.models import BodyMetric
 from fitos.core.settings import get_settings
-from fitos.core.timeutil import local_today
+from fitos.core.timeutil import fmt_date, local_today
 from fitos.integrations import common, whoop
 from fitos.main import app
 
@@ -163,6 +163,52 @@ def test_nutrition_page_shows_targets_today_and_meals(db, vault):
     assert 'id="semana"' in html and 'id="comidas"' in html and 'class="meal-card' in html
     assert "45 g" in html and "38 g" in html  # the card shows carbs and fat
     assert "grasa 0.9 g por kilo" in html
+
+
+def _plate(dish: str, score: int = 6) -> str:
+    return f"Nota: {score}/10 · desayuno\nPlato: {dish}\nEstimado: ~500 kcal · proteína ~30 g."
+
+
+def test_dishes_group_the_photos_of_the_same_plate(db):
+    on = local_today()
+    _meal(db, on - timedelta(days=3), _plate("4 huevos, 1 arepa, café negro."))
+    _meal(db, on - timedelta(days=2), _plate("Pollo con arroz.", 8))
+    _meal(db, on - timedelta(days=1), _plate("4 Huevos, 1 arepa, cafe negro"))  # same plate, typed another way
+    _meal(db, on - timedelta(days=1), _plate("3 huevos, 1 arepa, café negro."))  # another amount: another plate
+    _meal(db, on - timedelta(days=5), None)  # not analysed yet: nothing says they are the same food
+    _meal(db, on - timedelta(days=6), "rico")
+    _meal(db, on - timedelta(days=6), None, kind="body")
+    dishes = nutrition.dishes(db)
+    assert [(d.name, d.days) for d in dishes[:3]] == [
+        ("4 Huevos, 1 arepa, cafe negro", [on - timedelta(days=1), on - timedelta(days=3)]),
+        ("3 huevos, 1 arepa, café negro", [on - timedelta(days=1)]),
+        ("Pollo con arroz", [on - timedelta(days=2)])]
+    assert [(d.name, len(d.meals)) for d in dishes[3:]] == [(None, 1), (None, 1)]
+
+
+def test_a_dish_eaten_twice_in_a_day_counts_that_day_once(db):
+    on = local_today()
+    for _i in range(2):
+        _meal(db, on, _plate("Yogur griego."))
+    [dish] = nutrition.dishes(db)
+    assert dish.days == [on] and len(dish.meals) == 2
+
+
+def test_meals_are_a_gallery_with_the_days_of_each_dish(db):
+    on = local_today()
+    body.ensure_defaults(db).onboarded = True
+    for back in (1, 3, 8):
+        _meal(db, on - timedelta(days=back), _plate("4 huevos, 1 arepa."))
+    _meal(db, on - timedelta(days=2), _plate("Pollo con arroz.", 8))
+    db.commit()
+    with TestClient(app) as c:
+        html = c.get("/nutricion").text
+    meals = html[html.index('id="comidas"'):]
+    assert meals.count('class="meal-card') == 2 and "3 días" in meals  # one tile per dish
+    eggs = meals[meals.index('<dialog id="dish-'):meals.index("</dialog>")]
+    for back in (1, 3, 8):
+        assert fmt_date(on - timedelta(days=back)) in eggs
+    assert fmt_date(on - timedelta(days=2)) not in eggs
 
 
 def test_nutrition_page_says_the_goal_fat_per_kilo(db, vault):

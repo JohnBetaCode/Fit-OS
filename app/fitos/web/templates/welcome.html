@@ -49,12 +49,11 @@
         {% for k, v in levels.items() %}<label class="btn justify-center has-[:checked]:border-accent"><input type="radio" name="experience" value="{{ k }}" class="sr-only" {% if p.experience == k %}checked{% endif %}>{{ v }}</label>{% endfor %}
       </div></fieldset>
     <label><span class="label">{{ _("Algo más sobre tu objetivo (opcional)") }}</span><input name="goal_notes" value="{{ p.goal_notes or '' }}" class="input" placeholder="{{ _("Ej.: correr una media maratón, bajar 5 kg") }}"></label>
-    {% set hurt = (p.injuries or [])|map(attribute="area")|list %}
     <fieldset><legend class="label">{{ _("¿Alguna molestia o lesión? (se evitan ejercicios que la carguen)") }}</legend>
       <div class="flex flex-wrap gap-2">
-        {% for k, v in joints.items() %}<label class="chip cursor-pointer has-[:checked]:border-accent has-[:checked]:text-ink"><input type="checkbox" name="inj_{{ k }}" value="1" class="sr-only" {% if k in hurt %}checked{% endif %}>{{ v }}</label>{% endfor %}
+        {% for k, v in joints.items() %}<label class="chip cursor-pointer has-[:checked]:border-accent has-[:checked]:text-ink"><input type="checkbox" name="inj_{{ k }}" value="1" class="sr-only" {% if k in hurt|map(attribute="area") %}checked{% endif %}>{{ v }}</label>{% endfor %}
       </div>
-      <input name="injury_notes" value="{{ (p.injuries or [{}])[0].get('notes', '') if p.injuries else '' }}" class="input mt-2" placeholder="{{ _("Detalle (opcional)") }}"></fieldset>
+      <input name="injury_notes" value="{{ hurt[0].get('notes', '') if hurt else '' }}" class="input mt-2" placeholder="{{ _("Detalle (opcional)") }}"></fieldset>
     <div class="flex justify-between"><a href="/bienvenida?paso=1" class="btn">← {{ _("Atrás") }}</a><button class="btn btn-accent">{{ _("Siguiente") }} →</button></div>
   </form>
 

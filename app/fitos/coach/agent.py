@@ -392,7 +392,7 @@ def plan_context(db, plan: PlannedSession) -> tuple[str, dict[int, set[str]]]:
     today = local_today()
     week = m.weekly_hard_sets_by_muscle(db, today - timedelta(days=today.weekday()))
     lines = [_ficha(db),
-             _("Lesiones: {injuries}. Notas: {notes}", injuries=p.injuries or _("ninguna"),
+             _("Lesiones: {injuries}. Notas: {notes}", injuries=body.active_injuries(p) or _("ninguna"),
                notes=f"{p.goal_notes or '-'} {p.coach_notes or ''}"),
              _("Sets duros por músculo esta semana: {sets}", sets=json.dumps({k: round(v, 1) for k, v in week.items()})),
              _("Últimos 14 días: {sessions}",

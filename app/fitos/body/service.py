@@ -293,8 +293,26 @@ def import_profile_yaml(db: Session, path: Path) -> Profile:
     return prof
 
 
+def active_injuries(prof: Profile) -> list[dict]:
+    return [i for i in prof.injuries or [] if i.get("active", True)]
+
+
 def injured_joints(prof: Profile) -> set[str]:
-    return {i.get("area") for i in prof.injuries or [] if i.get("active", True) and i.get("area")}
+    return {i["area"] for i in active_injuries(prof) if i.get("area")}
+
+
+def set_injuries(prof: Profile, active: list[dict], notes: dict[str, str] | None = None) -> None:
+    """Today's injuries. One already marked keeps its dates (body/injuries.py counts from them); one that is no
+    longer active stays on record as resolved while it has a note (`notes`: the edited ones by area)."""
+    now = {i["area"] for i in active}
+    dates = {i.get("area"): {k: i[k] for k in ("since", "checked") if i.get(k)} for i in active_injuries(prof)}
+    active = [{**i, **(dates.get(i["area"]) or {"since": local_today().isoformat()})} for i in active]
+    resolved = []
+    for i in prof.injuries or []:
+        note = (notes or {}).get(i.get("area"), i.get("notes") or "").strip()
+        if i.get("area") not in now and note:
+            resolved.append({**i, "active": False, "notes": note})
+    prof.injuries = active + resolved
 
 
 def latest_by_kind(db: Session, kinds: list[str]) -> dict[str, dict]:

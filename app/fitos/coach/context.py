@@ -129,7 +129,7 @@ def build(db: Session, days: int = 42, on: date | None = None) -> dict[str, Any]
                                  for k, v in body.latest_by_kind(db, ["body_fat_pct", *body.COMPOSITION]).items()},
             "goal": prof.primary_goal, "goal_notes": prof.goal_notes, "experience": prof.experience,
             "days_per_week": prof.days_per_week, "session_minutes": prof.session_minutes, "schedule": prof.schedule,
-            "injuries": [i for i in (prof.injuries or []) if i.get("active", True)],
+            "injuries": body.active_injuries(prof),
             "disliked_exercise_ids": prof.disliked_exercise_ids or [], "coach_notes": prof.coach_notes,
         },
         "equipment": [{"id": ep.id, "name": ep.name, "kind": ep.kind, "default": ep.is_default, "tags": ep.tags,

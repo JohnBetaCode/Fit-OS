@@ -87,10 +87,17 @@ def _mark_day(db, kind: str) -> str:
 
 
 def _better(db) -> str:
-    from ..body import days
+    from ..body import days, injuries
+    from ..body.service import get_profile
+    from ..core.timeutil import local_today
 
     if days.recently(db, "sick", days=7) is None and days.streak(db, "sick") == 0:
-        return _("¡Bien! 💪")
+        asked = injuries.due(get_profile(db), local_today())  # only what the morning message asked about
+        if not asked:
+            return _("¡Bien! 💪")
+        injuries.answer(db, {d.area for d in asked}, still=False, today=local_today())
+        return _("¡Bien! 💪 Ya desmarqué la molestia: {areas}. Vuelve con cargas suaves en lo que la mueva.",
+                 areas=", ".join(d.label for d in asked))
     return _("¡Qué bueno! 💪 La primera sesión de vuelta baja ~10 % las cargas y deja 3 en reserva; "
              "si algo se siente raro, para.")
 

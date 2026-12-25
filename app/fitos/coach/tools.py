@@ -175,7 +175,7 @@ def get_profile(db: Session, _a: dict) -> dict:
         "sex": p.sex, "age": body.age(p), "height_cm": p.height_cm, "weight_kg": w.value if w else None,
         "experience": p.experience, "goal": p.primary_goal, "goal_notes": p.goal_notes,
         "days_per_week": p.days_per_week, "session_minutes": p.session_minutes, "schedule": p.schedule,
-        "injuries": p.injuries, "coach_notes": p.coach_notes,
+        "injuries": body.active_injuries(p), "coach_notes": p.coach_notes,
         "equipment_profiles": [{"id": e.id, "name": e.name, "tags": e.tags} for e in body.equipment_profiles(db)],
         "program": {"name": prog.name, "days": [d.name for d in prog.days], "next_day_idx": prog.rotation_idx}
         if prog else None,

@@ -20,6 +20,16 @@
   {{ source_chips([ready_source]) }}
 </div>
 {% endif %}
+{% for d in injuries_due %}
+<form method="post" action="/hoy/molestia" class="card mb-4 flex flex-wrap items-center gap-3 text-sm">
+  <input type="hidden" name="area" value="{{ d.area }}">
+  <div class="flex-1 min-w-[14rem]">
+    <div>🩹 {{ _("¿Cómo sigue tu molestia? {area}, la marcaste hace {n} días.", area=d.label, n=d.days) }}</div>
+    <div class="text-xs text-mute">{% if d.unmarks_on %}{{ _("Si no respondes, se desmarca sola el {date}.", date=fmt_date(d.unmarks_on)) }}{% else %}{{ _("Mientras siga marcada, el plan evita cargarla.") }}{% endif %}</div>
+  </div>
+  <div class="flex gap-2"><button class="btn btn-accent">{{ _("Ya estoy bien") }}</button><button name="still" value="1" class="btn">{{ _("Todavía molesta") }}</button></div>
+</form>
+{% endfor %}
 {% if not onboarded %}
 <a href="/bienvenida" class="card block mb-4 border-accent/50 hover:border-accent">
   <div class="font-semibold">👋 {{ _("Empieza por tu perfil") }}</div>

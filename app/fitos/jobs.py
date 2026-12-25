@@ -86,10 +86,13 @@ async def evening_summary() -> str | None:
 
 @job_handler("day_close")
 async def day_close() -> str | None:
+    from .body import injuries  # noqa: PLC0415
+    from .core.timeutil import local_today  # noqa: PLC0415
     from .training.service import close_day  # noqa: PLC0415
 
     with session_scope() as db:
-        return close_day(db)
+        gone = injuries.expire(db, local_today())
+        return (close_day(db) or "") + (f" · injuries unmarked: {', '.join(gone)}" if gone else "")
 
 
 @job_handler("renpho_sync")

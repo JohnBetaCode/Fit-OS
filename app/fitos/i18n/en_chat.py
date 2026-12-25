@@ -271,6 +271,12 @@ EN: dict[str, str] = {
         "• *gotta go* — close the session even if exercises are left",
     "Quedó pendiente: {names}": "Left for next time: {names}",
     "día marcado: {kind}": "day marked: {kind}",
+    "¿Cómo sigue tu molestia ({areas})? Si ya pasó, responde *ya estoy bien*.":
+        "How is it doing ({areas})? If it's gone, reply *better*.",
+    "La leve se desmarca sola el {date} si no dices nada; si sigue, dilo en Hoy.":
+        "A mild one unmarks itself on {date} if you say nothing; if it still hurts, say so in Today.",
+    "¡Bien! 💪 Ya desmarqué la molestia: {areas}. Vuelve con cargas suaves en lo que la mueva.":
+        "Good! 💪 I unmarked it: {areas}. Come back with light loads on whatever moves it.",
     "🤒 Estuviste enfermo hace poco. ¿Cómo sigues? Si aún no estás bien escribe *enfermo* y lo dejamos; si "
     "entrenas, baja ~10 % las cargas.":
         "🤒 You were sick recently. How are you? If you're still not well write *sick* and we skip it; if you "

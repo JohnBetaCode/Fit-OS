@@ -212,6 +212,11 @@ class MealCard:
     fat_g: int | None = None
     lines: list[tuple[str, str]] = field(default_factory=list)
 
+    @property
+    def dish(self) -> str | None:
+        """What was on the plate, from the "Plato:" / "Dish:" line."""
+        return next((v.rstrip(" .") for k, v in self.lines if k.lower() in ("plato", "dish", "plate")), None) or None
+
 
 def meal_card(analysis: str | None) -> MealCard | None:
     """The score, meal name, kcal, protein, carbs, fat and the detail lines of a meal's analysis (None without one)."""

@@ -149,7 +149,7 @@ class Profile(Timestamped, Base):
     session_minutes: Mapped[int] = mapped_column(Integer, default=60)
     # {"mon": {"equipment_profile_id": 2, "time": "06:30"}, ...}; días ausentes = descanso
     schedule: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
-    injuries: Mapped[list[Any]] = mapped_column(JSON, default=list)  # [{area, severity, since, notes, active}]
+    injuries: Mapped[list[Any]] = mapped_column(JSON, default=list)  # [{area, severity, since, checked, notes, active}]
     disliked_exercise_ids: Mapped[list[Any]] = mapped_column(JSON, default=list)
     coach_notes: Mapped[str | None] = mapped_column(Text)
     onboarded: Mapped[bool] = mapped_column(Boolean, default=False)

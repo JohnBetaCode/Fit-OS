@@ -123,7 +123,8 @@ EN: dict[str, str] = {
     "{n} fotos": "{n} photos",
     "proteína": "protein",
     "Sin análisis": "No analysis yet",
-    "ver más": "more",
+    "1 día": "1 day",
+    "{n} días": "{n} days",
     "Ver foto": "Open photo",
     "Es del cuerpo": "It's a body photo",
     "Borrar": "Delete",
@@ -336,12 +337,18 @@ EN: dict[str, str] = {
     "Ej.: no me gustan las sentadillas búlgaras; entreno en ayunas":
         "E.g. I don't like Bulgarian split squats; I train fasted",
     "Días de entreno": "Training days",
-    "El mensaje matutino sale los días marcados. Cambiar el número de días rearma el programa.":
-        "The morning message goes out on the checked days. Changing the number of days rebuilds the program.",
+    "Marca todos los días en que puedes entrenar: el mensaje matutino sale esos días, menos los que marques como descanso.":
+        "Check every day you can train: the morning message goes out on those days, except the ones you mark as rest.",
+    "entrenos por semana (cambiarlo rearma el programa)": "workouts a week (changing it rebuilds the program)",
     "Rearmar el programa con la plantilla por defecto": "Rebuild the program from the default template",
     "Lesiones y molestias": "Injuries and niggles",
-    "El planificador evita ejercicios que cargan estas articulaciones.":
-        "The planner avoids exercises that load these joints.",
+    "El planificador evita ejercicios que cargan las articulaciones marcadas. A los pocos días te pregunto cómo sigue, y si es leve y no respondes se desmarca sola. Su nota queda guardada.":
+        "The planner avoids exercises that load the checked joints. After a few days it asks how it is, and a mild one with no answer unchecks itself. Its note is kept.",
+    "¿Cómo sigue tu molestia? {area}, la marcaste hace {n} días.": "How is it doing? {area}, marked {n} days ago.",
+    "Si no respondes, se desmarca sola el {date}.": "With no answer it unmarks itself on {date}.",
+    "Mientras siga marcada, el plan evita cargarla.": "While it stays marked, the plan avoids loading it.",
+    "Ya estoy bien": "I'm fine now",
+    "Todavía molesta": "Still hurts",
     "leve": "mild",
     "moderada": "moderate",
     "fuerte": "severe",

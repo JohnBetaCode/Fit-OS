@@ -53,7 +53,8 @@ commands in **both languages whatever the setting**: `busy` and `ocupada` do the
 
 4. **Anywhere:** `sick` / `enfermo`, `travel` / `de viaje`, `injured` / `lesionado` mark today (its plan
    becomes a rest day, the rotation doesn't move; the Week tab can mark past days too), `i'm better` /
-   `ya estoy bien` ends it; the morning after a sick day asks how you are, and the Sunday summary counts them.
+   `ya estoy bien` ends it (and unmarks an injury Fit-OS has just asked about); the morning after a sick day
+   asks how you are, and the Sunday summary counts them.
    `weight 80.5` / `peso 80.5` logs body weight, `waist 84, chest 102` / `cintura 84, pecho 102`
    logs tape measurements (waist, chest, arm, hips, thigh, neck, body fat), `ping` checks the connection, `help` /
    `ayuda` lists commands. Anything Fit-OS doesn't understand is answered with what you can write at that moment. With the coach enabled, anything else is a question for Claude ("how is my bench
@@ -100,11 +101,11 @@ Nothing is sent during quiet hours.
 | **Week** (Semana) | The seven days: what's done, today, and the program rotation projected forward; build a day with the focus and place you want, rest a day, and edit a plan before it starts (sets, reps, loads, RIR, order, swap for a ranked alternative, add or remove exercises). Planned sets per muscle for the week against your band |
 | **Workouts** (Entrenos) | Every session and set: edit a workout's date, RPE, duration and notes, add a missed set, edit or delete sets, delete a whole workout (PRs are recomputed) |
 | **Progress** (Progreso) | Overview: e1RM per lift over time, body weight, measurements, progress photos (first vs latest), weekly volume per muscle against the target band, consistency and streak. **My exercises**: every exercise you've done in a sortable table (search, muscle, period): sessions, first and latest top set, best, change and a trend line |
-| **Nutrition** (Nutrición) | Daily targets worked out from your data (kcal from your wearable's expenditure, or BMR × activity; protein and fat by g/kg for your goal, less fat when cutting; carbs the rest), today's intake against them, the last 7 days (averages only from complete days: 3+ meals with an estimate) and your meal photos with each estimate |
+| **Nutrition** (Nutrición) | Daily targets worked out from your data (kcal from your wearable's expenditure, or BMR × activity; protein and fat by g/kg for your goal, less fat when cutting; carbs the rest), today's intake against them, the last 7 days (averages only from complete days: 3+ meals with an estimate) and your meal photos as a gallery, one tile per dish: tap one for the days you ate it, each with its estimate |
 | **Exercises** (Ejercicios) | The 1,300+ exercise bank with animations, filters by muscle and equipment, your history on each |
 | **Labs** (Exámenes) | Every biomarker with your values over time against reference ranges for your sex and age, and your own goals; nutrition view |
 | **Coach** | Chat with Claude (when `LLM_MODE=live`) |
-| **Profile** (Perfil) | Goal, experience, days and times, injuries, equipment per place: what the planner uses |
+| **Profile** (Perfil) | Goal, experience, the days you can train with their times and how many workouts a week you aim for (changing that number rebuilds the program; checking more days doesn't), injuries (after 2 days for a mild one, 7 moderate, 14 strong, Today and the morning message ask how it is; a mild one nobody confirms in 5 days unchecks itself, the others only when you say so), equipment per place: what the planner uses |
 | **Integrations** (Integraciones) | Placeholders for Whoop, Apple Health and Garmin (not implemented yet) |
 | **Settings** (Ajustes) | Language, morning plan and quiet hours, rest timers and alerts, warm-ups, exercise cards, evening summary, Sunday summary, RIR target, weekly set band, program template, coach budget, **export everything** (ZIP with CSV, JSON and a printable report), system health |
 

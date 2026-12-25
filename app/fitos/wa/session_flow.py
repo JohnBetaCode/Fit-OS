@@ -737,11 +737,12 @@ async def send_morning_plan() -> str | None:
         back = days.recently(db, "sick", days=3)
         intro = ("🤒 " + _("Estuviste enfermo hace poco. ¿Cómo sigues? Si aún no estás bien escribe *enfermo* y lo "
                           "dejamos; si entrenas, baja ~10 % las cargas.") + "\n\n") if back else ""
+        from ..body import injuries
         from ..body.composition import weigh_in_nudge
         from ..body.readiness import morning_line
 
         ready = morning_line(db, today)
         nudge = weigh_in_nudge(db, today)
-        extra = "".join(f"\n\n{x}" for x in (ready, nudge) if x)
+        extra = "".join(f"\n\n{x}" for x in (ready, injuries.morning_line(db, today), nudge) if x)
         enqueue_text(db, intro + "☀️ " + _plan_text(db, plan) + extra, handler="morning")
     return _("enviado")

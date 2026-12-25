@@ -9,6 +9,8 @@ is complete with ≥ 3 meals that carry a kcal estimate; only complete days ente
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, timedelta
 from statistics import fmean
@@ -120,6 +122,35 @@ def _cards(db: Session, start: date, end: date) -> dict[date, list[photos.MealCa
                                                      ProgressPhoto.taken_on <= end)):
         out.setdefault(ph.taken_on, []).append(photos.meal_card(ph.analysis))
     return out
+
+
+@dataclass
+class Dish:
+    """The meals that were the same plate, newest first."""
+    name: str | None
+    meals: list[tuple[ProgressPhoto, photos.MealCard | None]]
+
+    @property
+    def days(self) -> list[date]:
+        return list(dict.fromkeys(ph.taken_on for ph, _card in self.meals))
+
+
+def _dish_key(name: str) -> str:
+    plain = "".join(c for c in unicodedata.normalize("NFKD", name.lower()) if not unicodedata.combining(c))
+    return " ".join(re.findall(r"\w+", plain))
+
+
+def dishes(db: Session) -> list[Dish]:
+    """Every meal photo grouped by dish, the last eaten first. Same dish = same "Plato:" text but for case, accents
+    and punctuation: another amount is another dish, and a photo without that line stays on its own."""
+    out: dict[str | int, Dish] = {}
+    for ph in db.scalars(select(ProgressPhoto).where(ProgressPhoto.kind == "meal")
+                         .order_by(ProgressPhoto.taken_on.desc(), ProgressPhoto.id)):
+        card = photos.meal_card(ph.analysis)
+        name = card.dish if card else None
+        key = (_dish_key(name) if name else "") or ph.id
+        out.setdefault(key, Dish(name, [])).meals.append((ph, card))
+    return list(out.values())
 
 
 def _intake(day: date, cards: list[photos.MealCard | None]) -> DayIntake:

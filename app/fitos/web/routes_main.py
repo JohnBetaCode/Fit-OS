@@ -12,7 +12,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..body import photos
+from ..body import injuries, photos
 from ..body import service as body
 from ..catalog.names import title_en
 from ..core import prefs
@@ -134,11 +134,17 @@ def today_page(request: Request, db: Session = Depends(get_db)):
         days=days, bars=bars[:8], load_pct=min(100, round(total_sets / max(target_sets, 1) * 100)),
         consistency=f"{len(week_sessions)}/{prof.days_per_week}", prs=m.recent_prs(db, 5),
         labs=_labs_alerts(db), profiles=body.equipment_profiles(db), w=cards.weight_text,
-        rec=_recovery_card(db), rec_labels=_rec_labels(), timeline=_timeline(db, today),
+        injuries_due=injuries.due(prof, today), rec=_recovery_card(db), rec_labels=_rec_labels(), timeline=_timeline(db, today),
         rep_range=cards.rep_range, onboarded=prof.onboarded, has_wa=bool(gym_chat()), ready_line=_ready_line(db, today), ready_source=_ready_source(db),
         has_catalog=db.scalar(
             select(Exercise.id).where(Exercise.enabled.is_(True)).limit(1)) is not None,
     )
+
+
+@router.post("/hoy/molestia")
+def today_injury(area: str = Form(...), still: str = Form(""), db: Session = Depends(get_db)):
+    injuries.answer(db, {area}, still=bool(still), today=local_today())
+    return RedirectResponse("/", status_code=303)
 
 
 @router.post("/hoy/plan")
@@ -608,15 +614,17 @@ async def profile_save(request: Request, db: Session = Depends(get_db)):
             schedule[d] = {"equipment_profile_id": int(form.get(f"ep_{d}") or 0) or None,
                            "time": form.get(f"time_{d}") or "06:30"}
     prof.schedule = schedule
-    new_days = max(1, len(schedule))
+    # the days you can train, not how many times a week you do; never more workouts than days
+    per_week = form.get("days_per_week") or ""
+    new_days = max(1, min(int(per_week) if per_week.isdigit() else 7, len(schedule)))
     changed_days = new_days != prof.days_per_week
     prof.days_per_week = new_days
-    injuries = []
+    hurts = []
     for j in body.JOINTS_ES:
         if form.get(f"inj_{j}"):
-            injuries.append({"area": j, "severity": form.get(f"sev_{j}") or "leve", "active": True,
+            hurts.append({"area": j, "severity": form.get(f"sev_{j}") or "leve", "active": True,
                              "notes": (form.get(f"injnote_{j}") or "").strip()})
-    prof.injuries = injuries
+    body.set_injuries(prof, hurts, {j: form.get(f"injnote_{j}") or "" for j in body.JOINTS_ES})
     if form.get("weight_kg"):
         with contextlib.suppress(ValueError):
             body.log_metric(db, "weight_kg", float(form["weight_kg"]))

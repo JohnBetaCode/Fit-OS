@@ -33,7 +33,8 @@ Look at:
 - `plans`: what's already written for the coming days.
 - `sessions[].notes`: how they arrived last time ("Sleep 2/5 · Energy 3/5"), and set-by-set what they really did
   (a day cut short, an exercise they swapped in, a pyramid instead of one load).
-- `profile.schedule`: their training days and time. A day off the schedule is fine if they ask; say it.
+- `profile.schedule`: the days they can train and from what time; `days_per_week` is how many workouts they aim
+  for, so with more days than that the rest days move. A day off the schedule is fine if they ask; say it.
 - `profile.body_composition`: the scale's latest values and change (fat %, lean mass). For recomposition: fat
   flat or up for weeks → the lever is food and steps, not more sets.
 - `wearable`: one entry per day (WHOOP or another source): `recovery_pct`, `hrv_ms`, `resting_hr`,

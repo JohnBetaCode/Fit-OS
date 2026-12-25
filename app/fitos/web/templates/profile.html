@@ -30,7 +30,7 @@
 
   <section class="card">
     <div class="h2">{{ _("Días de entreno") }}</div>
-    <p class="text-xs text-mute mb-2">{{ _("El mensaje matutino sale los días marcados. Cambiar el número de días rearma el programa.") }}</p>
+    <p class="text-xs text-mute mb-2">{{ _("Marca todos los días en que puedes entrenar: el mensaje matutino sale esos días, menos los que marques como descanso.") }}</p>
     <div class="grid gap-2">
       {% for d in weekdays %}{% set sd = (p.schedule or {}).get(d) %}
       <div class="flex items-center gap-2">
@@ -40,17 +40,18 @@
       </div>
       {% endfor %}
     </div>
+    <label class="flex items-center gap-2 text-sm mt-3"><input type="number" name="days_per_week" min="1" max="7" value="{{ p.days_per_week }}" class="input py-1 w-16"> {{ _("entrenos por semana (cambiarlo rearma el programa)") }}</label>
     <label class="flex items-center gap-2 text-sm mt-3"><input type="checkbox" name="reset_program"> {{ _("Rearmar el programa con la plantilla por defecto") }}</label>
   </section>
 
   <section class="card">
     <div class="h2">{{ _("Lesiones y molestias") }}</div>
-    <p class="text-xs text-mute mb-2">{{ _("El planificador evita ejercicios que cargan estas articulaciones.") }}</p>
+    <p class="text-xs text-mute mb-2">{{ _("El planificador evita ejercicios que cargan las articulaciones marcadas. A los pocos días te pregunto cómo sigue, y si es leve y no respondes se desmarca sola. Su nota queda guardada.") }}</p>
     {% set inj = {} %}{% for i in p.injuries or [] %}{% set _ignored = inj.update({i.area: i}) %}{% endfor %}
     <div class="grid gap-2">
       {% for k, v in joints.items() %}
       <div class="flex items-center gap-2">
-        <label class="flex items-center gap-2 w-32"><input type="checkbox" name="inj_{{ k }}" {% if k in inj %}checked{% endif %}> {{ v }}</label>
+        <label class="flex items-center gap-2 w-32"><input type="checkbox" name="inj_{{ k }}" {% if k in inj and inj[k].get('active', True) %}checked{% endif %}> {{ v }}</label>
         <select name="sev_{{ k }}" class="input py-1 w-28">{% for s, s_label in [("leve", _("leve")), ("moderada", _("moderada")), ("fuerte", _("fuerte"))] %}<option value="{{ s }}" {% if inj.get(k, {}).get('severity') == s %}selected{% endif %}>{{ s_label }}</option>{% endfor %}</select>
         <input name="injnote_{{ k }}" value="{{ inj.get(k, {}).get('notes', '') }}" class="input py-1 flex-1" placeholder="{{ _("nota") }}">
       </div>

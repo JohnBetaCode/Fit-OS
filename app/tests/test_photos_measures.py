@@ -234,7 +234,8 @@ def test_meals_show_as_cards_with_score(world):
             photos.update(db, db.get(ProgressPhoto, b), analysis=ANALYSIS.replace("6/10", "8/10"))
         html = c.get("/nutricion").text
         meals = html[html.index('id="comidas"'):]
-        assert meals.count('class="meal-card') == 2 and "6/10" in meals and "8/10" in meals
+        assert meals.count('class="meal-card') == 1  # the same plate twice: one tile, both photos inside
+        assert "6/10" in meals and "8/10" in meals and f'/fotos/{a}"' in meals and f'/fotos/{b}"' in meals
         assert "650 kcal" in meals and "32 g" in meals and "menos aguacate." in meals
         assert "7/10" in meals  # the day's average
 

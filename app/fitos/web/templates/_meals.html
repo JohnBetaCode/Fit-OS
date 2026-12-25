@@ -1,5 +1,8 @@
-{# Meal cards by day (Nutrition tab): the coach's score and estimate per photo. Needs meal_days and today. #}
+{# Meal gallery (Nutrition tab): one tile per dish; a tap opens the days you ate it, each with its photo and the coach's
+   score and estimate. Needs dishes, day_scores and today. #}
   {% macro score_badge(score, cls="") %}<span class="{{ cls }} rounded-full px-2 py-0.5 text-sm font-semibold num {% if score >= 8 %}bg-good text-black{% elif score >= 6 %}bg-warn text-black{% else %}bg-bad text-white{% endif %}">{{ '%g'|format(score) }}/10</span>{% endmacro %}
+  {% macro days_label(n) %}{% if n == 1 %}{{ _("1 día") }}{% else %}{{ _("{n} días", n=n) }}{% endif %}{% endmacro %}
+  {% macro dish_name(d) %}{{ d.name or (d.meals[0][1].label if d.meals[0][1]) or d.meals[0][0].note or _("Comida") }}{% endmacro %}
   <section id="comidas" class="card md:col-span-2">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
       <div class="h2 mb-0">{{ _("Comidas") }}</div>
@@ -10,39 +13,66 @@
         <button class="btn py-1">⬆️ {{ _("Subir fotos") }}</button>
       </form>
     </div>
-    {% if meal_days %}
-      {% for day, items, avg in meal_days %}
-      <div class="flex items-center gap-2 text-sm text-mute mb-2 capitalize">{{ fmt_date(day) }}
-        {% if avg is not none %}<span class="normal-case">· {{ _("promedio del día") }}</span>{{ score_badge(avg, "text-xs") }}{% endif %}</div>
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 mb-4 items-start">
-        {% for ph, card in items %}
-        <details class="meal-card group rounded-xl border border-line bg-panel2/40 overflow-hidden open:col-span-full" id="meal-{{ ph.id }}">
-          <summary class="list-none cursor-pointer flex flex-col group-open:flex-row">
-            <div class="relative group-open:w-40 group-open:shrink-0">
-              <img src="/fotos/{{ ph.id }}" class="w-full aspect-square object-cover bg-panel2" loading="lazy" alt="{{ (card.label if card else ph.note) or '' }}">
-              {% if card and card.score is not none %}{{ score_badge(card.score, "absolute top-2 right-2 shadow") }}{% endif %}
-            </div>
-            <div class="p-2 min-w-0">
-              <div class="font-semibold text-sm first-letter:uppercase truncate">{{ (card.label if card and card.label else ph.note) or _("Comida") }}</div>
-              {% if card and (card.kcal or card.protein_g) %}
-              <div class="text-xs text-mute num">{% if card.kcal %}~{{ card.kcal }} kcal{% endif %}{% if card.kcal and card.protein_g %} · {% endif %}{% if card.protein_g %}{{ card.protein_g }} g {{ _("proteína") }}{% endif %}</div>
-              {% if card.carbs_g or card.fat_g %}<div class="text-xs text-mute num">{% if card.carbs_g %}{{ card.carbs_g }} g {{ _("carbohidratos") }}{% endif %}{% if card.carbs_g and card.fat_g %} · {% endif %}{% if card.fat_g %}{{ card.fat_g }} g {{ _("grasa") }}{% endif %}</div>{% endif %}
-              {% elif not card %}<div class="text-xs text-mute">{{ _("Sin análisis") }}</div>{% endif %}
-              <div class="text-xs text-accent mt-1 group-open:hidden">{{ _("ver más") }} ▾</div>
-            </div>
-          </summary>
-          <div class="px-3 pb-3 pt-1 text-sm grid gap-1">
-            {% if card %}{% for k, v in card.lines %}<p>{% if k %}<span class="text-mute">{{ k }}:</span> {% endif %}{{ v }}</p>{% endfor %}{% endif %}
-            <div class="flex flex-wrap items-center gap-2 mt-2 text-xs">
-              <a href="/fotos/{{ ph.id }}" target="_blank" class="btn py-1">🔍 {{ _("Ver foto") }}</a>
-              <form method="post" action="/progreso/fotos/{{ ph.id }}/tipo"><input type="hidden" name="kind" value="body"><button class="btn py-1" title="{{ _("Es del cuerpo: mover a Fotos de progreso") }}">🧍 {{ _("Es del cuerpo") }}</button></form>
-              <form method="post" action="/progreso/fotos/{{ ph.id }}/borrar" onsubmit="return confirm({{ _("¿Borrar esta foto?")|tojson|forceescape }})"><button class="btn py-1 hover:text-bad">✕ {{ _("Borrar") }}</button></form>
-            </div>
-          </div>
-        </details>
-        {% endfor %}
-      </div>
+    {% if dishes %}
+    <div class="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3 items-start">
+      {% for d in dishes %}
+      {% set ph, card = d.meals[0] %}
+      <button type="button" class="meal-card group text-left min-w-0" data-dish="dish-{{ ph.id }}">
+        <span class="relative block rounded-xl overflow-hidden border border-line group-hover:border-accent/60">
+          <img src="/fotos/{{ ph.id }}" class="w-full aspect-square object-cover bg-panel2" loading="lazy" alt="">
+          {% if card and card.score is not none %}{{ score_badge(card.score, "absolute top-1.5 right-1.5 shadow text-xs") }}{% endif %}
+          {% if d.days|length > 1 %}<span class="absolute bottom-1.5 left-1.5 rounded-full bg-black/70 text-white text-xs px-2 py-0.5 num">{{ days_label(d.days|length) }}</span>{% endif %}
+        </span>
+        <span class="text-xs mt-1 line-clamp-2 first-letter:uppercase">{{ dish_name(d) }}</span>
+      </button>
       {% endfor %}
+    </div>
+    {% for d in dishes %}
+    {% set key = "dish-%d"|format(d.meals[0][0].id) %}
+    <dialog id="{{ key }}" class="m-auto p-0 w-[min(94vw,34rem)] max-h-[88vh] rounded-2xl border border-line bg-panel text-ink backdrop:bg-black/80 [color-scheme:dark]" aria-labelledby="{{ key }}-name">
+      <div class="p-4">
+        <div class="flex items-start gap-3 mb-3">
+          <div class="min-w-0 flex-1">
+            <div id="{{ key }}-name" class="font-semibold first-letter:uppercase">{{ dish_name(d) }}</div>
+            <div class="text-xs text-mute">{{ days_label(d.days|length) }}</div>
+          </div>
+          <button type="button" data-dish-close class="btn px-3 py-1" aria-label="{{ _("Cerrar") }}">✕</button>
+        </div>
+        <div class="grid gap-2">
+          {% for ph, card in d.meals %}
+          <details name="{{ key }}" class="group rounded-xl border border-line bg-panel2/40 overflow-hidden" {% if d.meals|length == 1 %}open{% endif %}>
+            <summary class="list-none cursor-pointer flex items-center gap-3 p-2">
+              <img src="/fotos/{{ ph.id }}" class="w-12 h-12 rounded-lg object-cover bg-panel2 shrink-0" loading="lazy" alt="">
+              <span class="min-w-0 flex-1">
+                <span class="block font-semibold text-sm capitalize">{{ fmt_date(ph.taken_on) }}</span>
+                <span class="block text-xs text-mute truncate">{% if card and card.label %}{{ card.label }}{% elif not card %}{{ _("Sin análisis") }}{% endif %}</span>
+              </span>
+              {% if card and card.score is not none %}{{ score_badge(card.score, "text-xs") }}{% endif %}
+              <span class="text-mute text-xs group-open:rotate-180">▾</span>
+            </summary>
+            <div class="px-3 pb-3 text-sm grid gap-1">
+              <img src="/fotos/{{ ph.id }}" class="w-full max-h-72 object-contain rounded-lg bg-black/30 mb-1" loading="lazy" alt="{{ dish_name(d) }}">
+              {% if card %}{% for k, v in card.lines %}<p>{% if k %}<span class="text-mute">{{ k }}:</span> {% endif %}{{ v }}</p>{% endfor %}{% endif %}
+              {% if day_scores[ph.taken_on] is not none %}<p class="text-xs text-mute">{{ _("promedio del día") }} {{ score_badge(day_scores[ph.taken_on], "text-xs") }}</p>{% endif %}
+              <div class="flex flex-wrap items-center gap-2 mt-2 text-xs">
+                <a href="/fotos/{{ ph.id }}" target="_blank" class="btn py-1">🔍 {{ _("Ver foto") }}</a>
+                <form method="post" action="/progreso/fotos/{{ ph.id }}/tipo"><input type="hidden" name="kind" value="body"><button class="btn py-1" title="{{ _("Es del cuerpo: mover a Fotos de progreso") }}">🧍 {{ _("Es del cuerpo") }}</button></form>
+                <form method="post" action="/progreso/fotos/{{ ph.id }}/borrar" onsubmit="return confirm({{ _("¿Borrar esta foto?")|tojson|forceescape }})"><button class="btn py-1 hover:text-bad">✕ {{ _("Borrar") }}</button></form>
+              </div>
+            </div>
+          </details>
+          {% endfor %}
+        </div>
+      </div>
+    </dialog>
+    {% endfor %}
+    <script>
+    document.getElementById("comidas").addEventListener("click", function (e) {
+      const tile = e.target.closest("[data-dish]");
+      if (tile) document.getElementById(tile.dataset.dish).showModal();
+      else if (e.target.matches("dialog") || e.target.closest("[data-dish-close]")) e.target.closest("dialog").close();
+    });
+    </script>
     {% else %}
     <p class="text-sm text-mute">{{ _("Manda la foto del plato al grupo de WhatsApp con la palabra <b>comida</b> (o almuerzo, desayuno, cena), o súbela aquí.")|safe }}</p>
     {% endif %}

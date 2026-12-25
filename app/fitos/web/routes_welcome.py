@@ -73,6 +73,7 @@ def welcome(request: Request, paso: int = 1, db: Session = Depends(get_db)):
         request, "welcome.html", "", bare=True, step=step, steps=_step_titles(), p=prof, weight=body.latest_metric(db),
         default_name=prof.display_name or (acc.display_name if acc else ""), sexes=body.labels("sex"),
         goals=body.labels("goal"), levels=body.labels("experience"), joints=body.labels("joint"),
+        hurt=body.active_injuries(prof),
         weekdays=body.WEEKDAYS, weekday_names=body.labels("weekday"), eps=body.equipment_profiles(db),
         first_time=next(iter((prof.schedule or {}).values()), {}).get("time", "06:30"),
         first_ep=next(iter((prof.schedule or {}).values()), {}).get("equipment_profile_id"),
@@ -108,8 +109,9 @@ async def welcome_save(step: int, request: Request, db: Session = Depends(get_db
         if form.get("experience") in body.labels("experience"):
             prof.experience = form["experience"]
         prof.goal_notes = (form.get("goal_notes") or "").strip() or None
-        prof.injuries = [{"area": j, "severity": "leve", "active": True, "notes": (form.get("injury_notes") or "").strip()}
-                         for j in body.labels("joint") if form.get(f"inj_{j}")]
+        note = (form.get("injury_notes") or "").strip()
+        body.set_injuries(prof, [{"area": j, "severity": "leve", "active": True, "notes": note}
+                                 for j in body.labels("joint") if form.get(f"inj_{j}")])
     elif step == 3:
         days = [d for d in body.WEEKDAYS if form.get(f"day_{d}")]
         if not days:
